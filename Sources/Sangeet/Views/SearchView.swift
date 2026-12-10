@@ -6,6 +6,7 @@ struct SearchView: View {
     @Environment(PlayerService.self) private var playerService
     @FocusState private var isSearchFieldFocused: Bool
     @State private var networkMonitor = NetworkMonitor.shared
+    @State private var isRecognitionPresented = false
 
     init(viewModel: SearchViewModel, focusTrigger: Binding<Bool> = .constant(false)) {
         self._viewModel = State(initialValue: viewModel)
@@ -15,13 +16,27 @@ struct SearchView: View {
     var body: some View {
         MusicRootStack(item: .search, title: "Search", client: self.viewModel.client) { navigate in
             VStack(spacing: 0) {
-                SearchBar(viewModel: self.viewModel, isFocused: self.$isSearchFieldFocused)
-                    .zIndex(1)
+                HStack(spacing: 8) {
+                    SearchBar(viewModel: self.viewModel, isFocused: self.$isSearchFieldFocused)
+                        .frame(maxWidth: .infinity)
+                    Button {
+                        self.isRecognitionPresented = true
+                    } label: {
+                        Image(systemName: "waveform.badge.magnifyingglass")
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "Identify Song"))
+                    .padding(.trailing, 24)
+                }
+                .zIndex(1)
                 Divider()
                 self.content(navigate: navigate)
             }
         }
         .onAppear { self.isSearchFieldFocused = true }
+        .sheet(isPresented: self.$isRecognitionPresented) {
+            SongRecognitionSheet(client: self.viewModel.client)
+        }
         .onChange(of: self.focusTrigger) { _, newValue in
             if newValue {
                 self.isSearchFieldFocused = true

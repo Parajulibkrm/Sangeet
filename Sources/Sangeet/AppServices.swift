@@ -15,6 +15,8 @@ struct AppServices {
     let notifications: NotificationService
     let updater = UpdaterService()
     let podcasts = PodcastsAvailabilityService()
+    let discordRPC: DiscordRPCService
+    let globalHotkeys: GlobalHotkeysService
 
     init() {
         let realClient = YTMusicClient(authService: self.auth, webKitManager: .shared)
@@ -25,6 +27,8 @@ struct AppServices {
         self.arbiter = PlaybackArbiter(playerService: self.player, youtubePlayerService: self.youtubePlayer)
         self.syncedLyrics = SyncedLyricsService(providers: [YTMusicSyncedProvider(client: self.client), LRCLibProvider()])
         self.notifications = NotificationService(playerService: self.player)
+        self.discordRPC = DiscordRPCService(player: self.player)
+        self.globalHotkeys = GlobalHotkeysService(player: self.player)
         let mixParser = MixTracklistParser()
         self.tracklist = NowPlayingTracklistProvider(parser: mixParser)
         self.scrobbling = ScrobblingCoordinator(
@@ -61,6 +65,10 @@ struct AppServices {
         }
         self.scrobbling.restoreAuthState()
         self.scrobbling.startMonitoring()
+        if !UITestConfig.isRunningUnitTests && !UITestConfig.isUITestMode {
+            self.discordRPC.start()
+            self.globalHotkeys.start()
+        }
         let trackCacheLimitMB = SettingsManager.shared.trackCacheLimitMB
         Task {
             await LocalTrackCache.shared.setMaxDiskBytes(Int64(trackCacheLimitMB) * 1024 * 1024)

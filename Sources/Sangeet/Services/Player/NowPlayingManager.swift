@@ -332,6 +332,8 @@ final class NowPlayingManager {
             let useNextPrev = self.settings.mediaControlStyle == .nextPreviousTrack
             NativeMusicPlayer.shared.setPlaybackAudioQuality(self.settings.playbackAudioQuality)
             NativeMusicPlayer.shared.setLoudnessNormalizationEnabled(self.settings.loudnessNormalizationEnabled)
+            NativeMusicPlayer.shared.setPlaybackRate(self.settings.musicPlaybackRate)
+            NativeMusicPlayer.shared.setCrossfadeDuration(self.settings.crossfadeDuration)
             MPRemoteCommandCenter.shared().skipForwardCommand.isEnabled = !useNextPrev
             MPRemoteCommandCenter.shared().skipBackwardCommand.isEnabled = !useNextPrev
         } onChange: { [weak self] in

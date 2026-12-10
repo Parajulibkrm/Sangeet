@@ -49,6 +49,9 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     private var resetTask: Task<Void, Never>?
 
     private var audioQuality: SettingsManager.PlaybackAudioQuality = .auto
+    private var playbackRate: Double = 1.0
+    private var crossfadeDuration: Double = 0.0
+    private var crossfadeTask: Task<Void, Never>?
     private var volumeLevel: Double = 1
     private var lastPosition: TimeInterval = 0
 
@@ -82,6 +85,8 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     // MARK: - MusicWebPlaying
 
     func load(_ load: MusicWebLoad) {
+        self.crossfadeTask?.cancel()
+        self.crossfadeTask = nil
         self.installPlayerObservers()
         self.installPeriodicObserver()
 
@@ -125,12 +130,18 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
 
     func play() {
         self.applyVolume()
-        self.avPlayer.play()
+        self.avPlayer.defaultRate = Float(self.playbackRate)
+        self.avPlayer.currentItem?.audioTimePitchAlgorithm = .spectral
+        self.avPlayer.playImmediately(atRate: Float(self.playbackRate))
         self.reportPlaybackStartIfNeeded()
         self.emitState()
     }
 
     func pause() {
+        self.crossfadeTask?.cancel()
+        self.crossfadeTask = nil
+        AudioDSPState.shared.setFadeGain(1.0)
+        AudioSpectrumState.shared.reset()
         self.avPlayer.pause()
         self.lastPosition = self.currentSeconds()
         self.reportWatchtimeNow()
@@ -169,6 +180,10 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     }
 
     func tearDown() {
+        self.crossfadeTask?.cancel()
+        self.crossfadeTask = nil
+        AudioDSPState.shared.setFadeGain(1.0)
+        AudioSpectrumState.shared.reset()
         self.loadTask?.cancel()
         self.injectTask?.cancel()
         self.recoveryTask?.cancel()
@@ -269,6 +284,50 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
 
     func setLoudnessNormalizationEnabled(_ enabled: Bool) {
         AudioDSPState.shared.setLoudnessNormalizationEnabled(enabled)
+    }
+
+    func setPlaybackRate(_ rate: Double) {
+        let clamped = min(max(rate, 0.5), 2.0)
+        self.playbackRate = clamped
+        self.avPlayer.defaultRate = Float(clamped)
+        self.avPlayer.currentItem?.audioTimePitchAlgorithm = .spectral
+        if self.avPlayer.rate != 0 {
+            self.avPlayer.rate = Float(clamped)
+        }
+    }
+
+    func setCrossfadeDuration(_ seconds: Double) {
+        let clamped = min(max(seconds, 0), 10)
+        self.crossfadeDuration = clamped
+        if clamped == 0 {
+            self.crossfadeTask?.cancel()
+            self.crossfadeTask = nil
+            AudioDSPState.shared.setFadeGain(1.0)
+        }
+    }
+
+    /// Ramp fade gain from 0.05 to 1.0 at track start when crossfade is
+    /// on; otherwise pin it at 1.0. Cancelled on pause/load/tearDown.
+    private func beginCrossfadeIn() {
+        self.crossfadeTask?.cancel()
+        self.crossfadeTask = nil
+        guard self.crossfadeDuration > 0 else {
+            AudioDSPState.shared.setFadeGain(1.0)
+            return
+        }
+        AudioDSPState.shared.setFadeGain(0.05)
+        let duration = min(self.crossfadeDuration * 0.4, 1.5)
+        self.crossfadeTask = Task { [weak self] in
+            let steps = max(1, Int(duration * 30))
+            for step in 1 ... steps {
+                guard self != nil, !Task.isCancelled else { return }
+                let progress = Float(step) / Float(steps)
+                AudioDSPState.shared.setFadeGain(0.05 + 0.95 * progress)
+                try? await Task.sleep(for: .seconds(duration / Double(steps)))
+                if Task.isCancelled { return }
+            }
+            AudioDSPState.shared.setFadeGain(1.0)
+        }
     }
 
     func startLyricsPoll(lineRanges: [(startMs: Int, endMs: Int)]) {
@@ -375,10 +434,16 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             self.lastPosition = resumeAt
             self.avPlayer.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
         }
+        item.audioTimePitchAlgorithm = .spectral
+        self.avPlayer.defaultRate = Float(self.playbackRate)
         if load.wantsPlayback {
             self.applyVolume()
-            self.avPlayer.play()
+            self.beginCrossfadeIn()
+            self.avPlayer.playImmediately(atRate: Float(self.playbackRate))
         } else {
+            self.crossfadeTask?.cancel()
+            self.crossfadeTask = nil
+            AudioDSPState.shared.setFadeGain(1.0)
             self.avPlayer.pause()
         }
         if load.wantsPlayback {
@@ -884,6 +949,17 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             self.lastPosition = position
         }
 
+        if self.crossfadeDuration > 0, self.avPlayer.rate > 0,
+           let stream = self.currentStream,
+           let realDuration = self.resolvedDuration(for: stream),
+           realDuration > self.crossfadeDuration + 4
+        {
+            let remaining = realDuration - position
+            if remaining > 0 && remaining <= self.crossfadeDuration {
+                AudioDSPState.shared.setFadeGain(Float(max(0.05, remaining / self.crossfadeDuration)))
+            }
+        }
+
         // Guard against ftypdash / AudioQueue end-of-stream where AVQueuePlayer's
         // clock reaches or passes the track's true duration without firing `ended`.
         if !self.isLoadInFlight, !self.isRecovering, self.avPlayer.rate > 0,
@@ -944,6 +1020,8 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
 
     private func handleCurrentItemChange() {
         guard let item = self.avPlayer.currentItem else { return }
+        item.audioTimePitchAlgorithm = .spectral
+        self.avPlayer.defaultRate = Float(self.playbackRate)
         if item === self.observedCurrentItem, self.stagedNext?.item !== item {
             return
         }
@@ -984,7 +1062,8 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         self.stallSince = nil
         if wantsPlayback {
             self.applyVolume()
-            self.avPlayer.play()
+            self.beginCrossfadeIn()
+            self.avPlayer.playImmediately(atRate: Float(self.playbackRate))
         }
         self.reportPlaybackStartIfNeeded()
         self.emitState()

@@ -17,6 +17,7 @@ final class SettingsManager {
         case useLegacyMacOS15UI
         case sponsorBlockEnabled, sponsorBlockCategories
         case trackCacheLimitMB
+        case discordRPCEnabled, globalHotkeysEnabled, musicPlaybackRate, crossfadeDuration, showAudioSpectrum
 
         var name: String {
             self == .useLegacyMacOS15UI ? "settings.debug.\(rawValue)" : "settings.\(rawValue)"
@@ -107,6 +108,26 @@ final class SettingsManager {
 
     var trackCacheLimitMB: Int {
         didSet { self.save(self.trackCacheLimitMB, .trackCacheLimitMB) }
+    }
+
+    var discordRPCEnabled: Bool {
+        didSet { self.save(self.discordRPCEnabled, .discordRPCEnabled) }
+    }
+
+    var globalHotkeysEnabled: Bool {
+        didSet { self.save(self.globalHotkeysEnabled, .globalHotkeysEnabled) }
+    }
+
+    var musicPlaybackRate: Double {
+        didSet { self.save(self.musicPlaybackRate, .musicPlaybackRate) }
+    }
+
+    var crossfadeDuration: Double {
+        didSet { self.save(self.crossfadeDuration, .crossfadeDuration) }
+    }
+
+    var showAudioSpectrum: Bool {
+        didSet { self.save(self.showAudioSpectrum, .showAudioSpectrum) }
     }
 
     private var enabledServices: [String: Bool] {
@@ -237,6 +258,11 @@ final class SettingsManager {
             : load.set(.sponsorBlockCategories)
         self.enabledServices = load.enabledServices()
         self.trackCacheLimitMB = load.value(.trackCacheLimitMB, 500)
+        self.discordRPCEnabled = load.value(.discordRPCEnabled, false)
+        self.globalHotkeysEnabled = load.value(.globalHotkeysEnabled, false)
+        self.musicPlaybackRate = load.value(.musicPlaybackRate, 1.0)
+        self.crossfadeDuration = load.value(.crossfadeDuration, 0.0)
+        self.showAudioSpectrum = load.value(.showAudioSpectrum, true)
         self.useLegacyMacOS15UI = load.debugFlag(.useLegacyMacOS15UI)
         self.applyLocalization(self.contentLanguage.languageCode)
     }

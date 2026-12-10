@@ -29,6 +29,22 @@ struct PlayerMoreMenu: View {
                     .disabled(true)
                 }
             }
+            Divider()
+            Menu(String(localized: "Playback Speed")) {
+                let currentRate = SettingsManager.shared.musicPlaybackRate
+                let speeds: [(rate: Double, label: String)] = [(0.5, "0.5×"), (0.75, "0.75×"), (1.0, "1.0×"), (1.25, "1.25×"), (1.5, "1.5×"), (2.0, "2.0×")]
+                ForEach(speeds, id: \.rate) { speed in
+                    Button {
+                        SettingsManager.shared.musicPlaybackRate = speed.rate
+                    } label: {
+                        if abs(currentRate - speed.rate) < 0.001 {
+                            Label(speed.label, systemImage: "checkmark")
+                        } else {
+                            Text(speed.label)
+                        }
+                    }
+                }
+            }
         } label: {
             PlayerControlLabel(symbol: "ellipsis", size: 12)
         }

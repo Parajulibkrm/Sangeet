@@ -25,6 +25,30 @@ struct MusicSettingsView: View {
                 .help(String(localized: "Choose the preferred audio quality for YouTube Music playback"))
                 Toggle(String(localized: "Loudness Normalization"), isOn: self.$settings.loudnessNormalizationEnabled)
                     .help(String(localized: "Automatically balance volume across tracks to a consistent -14 LUFS target."))
+                Picker(String(localized: "Playback Speed"), selection: self.$settings.musicPlaybackRate) {
+                    Text("0.5×").tag(0.5)
+                    Text("0.75×").tag(0.75)
+                    Text("1.0×").tag(1.0)
+                    Text("1.25×").tag(1.25)
+                    Text("1.5×").tag(1.5)
+                    Text("2.0×").tag(2.0)
+                }
+                .help(String(localized: "Pitch-preserved playback speed"))
+                Picker(String(localized: "Crossfade"), selection: self.$settings.crossfadeDuration) {
+                    Text(String(localized: "Off")).tag(0.0)
+                    Text("2s").tag(2.0)
+                    Text("4s").tag(4.0)
+                    Text("6s").tag(6.0)
+                }
+                .help(String(localized: "Fade the end of one track into the start of the next"))
+                Toggle(String(localized: "Live Audio Spectrum"), isOn: self.$settings.showAudioSpectrum)
+                    .help(String(localized: "Show the live spectrum in the equalizer while audio is playing"))
+            }
+            Section(String(localized: "Integrations")) {
+                Toggle(String(localized: "Discord Rich Presence"), isOn: self.$settings.discordRPCEnabled)
+                    .help("Share your currently playing track as a Listening status on Discord.")
+                Toggle(String(localized: "Global Media Hotkeys"), isOn: self.$settings.globalHotkeysEnabled)
+                    .help("Control playback from any app using ⌃⌥Space, ⌃⌥→, ⌃⌥←, ⌃⌥L, and ⌃⌥M.")
             }
             Section(String(localized: "SponsorBlock")) {
                 Toggle(String(localized: "Skip Non-Music & Sponsor Segments"), isOn: self.$settings.sponsorBlockEnabled)

@@ -30,6 +30,8 @@
     <string>NSApplication</string>
     <key>NSAppleScriptEnabled</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Sangeet uses the microphone only when you ask to identify a song playing nearby.</string>
     <key>OSAScriptingDefinition</key>
     <string>Sangeet.sdef</string>
     <key>CFBundleURLTypes</key>

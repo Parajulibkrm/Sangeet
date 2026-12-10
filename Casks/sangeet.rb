@@ -5,11 +5,11 @@
 # GitHub release asset) when publishing releases, and fill in `sha256`
 # with the checksum printed by Scripts/build-dmg.sh.
 cask "sangeet" do
-  version "0.2.0"
+  version "0.4.0"
   sha256 :no_check
 
   name "Sangeet"
-  desc "Native macOS YouTube Music player"
+  desc "Native macOS YouTube & YouTube Music player"
 
   depends_on macos: ">= :sequoia"
 

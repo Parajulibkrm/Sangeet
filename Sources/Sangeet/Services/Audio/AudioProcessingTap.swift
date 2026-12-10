@@ -1,8 +1,73 @@
+import Accelerate
 import AVFoundation
 import CoreMedia
 import Foundation
 import MediaToolbox
 import os
+
+/// Shared, lock-protected spectrum magnitudes fed by the real-time tap
+/// and read by SwiftUI. FFT work only happens while at least one view
+/// is observing; `publish` never blocks the audio thread.
+final class AudioSpectrumState: @unchecked Sendable {
+    static let shared = AudioSpectrumState()
+    static let bandCount = 16
+
+    private struct State {
+        var observerCount: Int = 0
+        var bands: [Float] = [Float](repeating: 0, count: AudioSpectrumState.bandCount)
+    }
+
+    private let lock = OSAllocatedUnfairLock<State>(initialState: State())
+
+    private init() {}
+
+    var isObserved: Bool {
+        // Non-blocking: on contention, report unobserved so the tap skips FFT.
+        self.lock.withLockIfAvailable { $0.observerCount > 0 } ?? false
+    }
+
+    func beginObserving() {
+        self.lock.withLock { $0.observerCount += 1 }
+    }
+
+    func endObserving() {
+        self.lock.withLock { state in
+            state.observerCount = max(0, state.observerCount - 1)
+            if state.observerCount == 0 {
+                for index in state.bands.indices { state.bands[index] = 0 }
+            }
+        }
+    }
+
+    func readBands() -> [Float] {
+        self.lock.withLock { state in
+            guard state.observerCount > 0, state.bands.count == Self.bandCount else {
+                return [Float](repeating: 0, count: Self.bandCount)
+            }
+            return state.bands
+        }
+    }
+
+    /// Lock-free publish from the real-time thread: skips silently when
+    /// contended, applies attack/release smoothing so bars glide.
+    func publish(_ newBands: [Float]) {
+        self.lock.withLockIfAvailable { state in
+            guard state.observerCount > 0 else { return }
+            for index in 0 ..< min(Self.bandCount, state.bands.count, newBands.count) {
+                let target = min(max(newBands[index], 0), 1)
+                let current = state.bands[index]
+                let coefficient: Float = target > current ? 0.6 : 0.25
+                state.bands[index] = min(max(current + coefficient * (target - current), 0), 1)
+            }
+        }
+    }
+
+    func reset() {
+        self.lock.withLockIfAvailable { state in
+            for index in state.bands.indices { state.bands[index] = 0 }
+        }
+    }
+}
 
 /// Lock-protected DSP state shared between the app (main actor) and the
 /// real-time `MTAudioProcessingTap` process callbacks.
@@ -13,6 +78,7 @@ final class AudioDSPState: @unchecked Sendable {
         var eq: EQSettings
         var loudnessNormalizationEnabled: Bool
         var loudnessDB: Float?
+        var fadeGain: Float = 1.0
 
         static let passthrough = Snapshot(eq: .flat, loudnessNormalizationEnabled: false, loudnessDB: nil)
 
@@ -29,6 +95,7 @@ final class AudioDSPState: @unchecked Sendable {
         var eq: EQSettings = .flat
         var loudnessNormalizationEnabled: Bool = false
         var loudnessDB: Float?
+        var fadeGain: Float = 1.0
     }
 
     private let lock = OSAllocatedUnfairLock<State>(initialState: State())
@@ -54,11 +121,16 @@ final class AudioDSPState: @unchecked Sendable {
         self.lock.withLock { $0.loudnessDB = loudnessDB }
     }
 
+    func setFadeGain(_ gain: Float) {
+        let clamped = min(max(gain, 0), 1)
+        self.lock.withLock { $0.fadeGain = clamped }
+    }
+
     /// Lock-free read used by the tap process callback. Returns `nil` when
     /// the lock is contended so the caller can reuse its previous snapshot.
     func snapshot() -> Snapshot? {
         self.lock.withLockIfAvailable { state in
-            Snapshot(eq: state.eq, loudnessNormalizationEnabled: state.loudnessNormalizationEnabled, loudnessDB: state.loudnessDB)
+            Snapshot(eq: state.eq, loudnessNormalizationEnabled: state.loudnessNormalizationEnabled, loudnessDB: state.loudnessDB, fadeGain: state.fadeGain)
         }
     }
 
@@ -172,9 +244,42 @@ private final class TapContext: @unchecked Sendable {
     private var lastEQ: EQSettings?
     private var lastSnapshot = AudioDSPState.Snapshot.passthrough
 
+    // Pre-allocated FFT scratch (allocated once in init; the render
+    // callback performs no heap allocations).
+    private static let fftSize = 512
+    private static let fftLog2Size: vDSP_Length = 9
+    private var fftSetup: FFTSetup?
+    private var fftReal: UnsafeMutablePointer<Float>
+    private var fftImag: UnsafeMutablePointer<Float>
+    private var fftMagnitudes: UnsafeMutablePointer<Float>
+    private var hannWindow: UnsafeMutablePointer<Float>
+    private var bandScratch: [Float] = [Float](repeating: 0, count: AudioSpectrumState.bandCount)
+    private var bandRanges: [(lower: Int, upper: Int)] = Array(repeating: (lower: 1, upper: 1), count: AudioSpectrumState.bandCount)
+    private var lastBandSampleRate: Float = 0
+
     init(loudnessDB: Float?) {
         self.loudnessDB = loudnessDB
         self.filters = EQBand.defaultBands.map { BiquadFilter(band: $0) }
+        let size = Self.fftSize
+        self.fftReal = UnsafeMutablePointer<Float>.allocate(capacity: size / 2)
+        self.fftImag = UnsafeMutablePointer<Float>.allocate(capacity: size / 2)
+        self.fftMagnitudes = UnsafeMutablePointer<Float>.allocate(capacity: size / 2)
+        self.hannWindow = UnsafeMutablePointer<Float>.allocate(capacity: size)
+        self.fftReal.initialize(repeating: 0, count: size / 2)
+        self.fftImag.initialize(repeating: 0, count: size / 2)
+        self.fftMagnitudes.initialize(repeating: 0, count: size / 2)
+        vDSP_hann_window(self.hannWindow, vDSP_Length(size), Int32(vDSP_HANN_NORM))
+        self.fftSetup = vDSP_create_fftsetup(Self.fftLog2Size, FFTRadix(kFFTRadix2))
+    }
+
+    deinit {
+        if let fftSetup {
+            vDSP_destroy_fftsetup(fftSetup)
+        }
+        self.fftReal.deallocate()
+        self.fftImag.deallocate()
+        self.fftMagnitudes.deallocate()
+        self.hannWindow.deallocate()
     }
 
     func configure(sampleRate: Float, channelCount: Int, isFloat32: Bool, isNonInterleaved: Bool) {
@@ -185,6 +290,22 @@ private final class TapContext: @unchecked Sendable {
         let snapshot = AudioDSPState.shared.snapshot() ?? self.lastSnapshot
         self.lastSnapshot = snapshot
         self.apply(eq: snapshot.eq, force: true)
+        self.recomputeBandRangesIfNeeded()
+    }
+
+    private func recomputeBandRangesIfNeeded() {
+        guard self.sampleRate > 0, self.sampleRate != self.lastBandSampleRate else { return }
+        self.lastBandSampleRate = self.sampleRate
+        let binWidth = self.sampleRate / Float(Self.fftSize)
+        let minFrequency: Float = 60
+        let maxFrequency: Float = 16_000
+        for band in 0 ..< AudioSpectrumState.bandCount {
+            let lowerHz = minFrequency * powf(maxFrequency / minFrequency, Float(band) / Float(AudioSpectrumState.bandCount))
+            let upperHz = minFrequency * powf(maxFrequency / minFrequency, Float(band + 1) / Float(AudioSpectrumState.bandCount))
+            let lower = max(1, min(Self.fftSize / 2 - 1, Int(lowerHz / binWidth)))
+            let upper = max(lower + 1, min(Self.fftSize / 2, Int(upperHz / binWidth) + 1))
+            self.bandRanges[band] = (lower: lower, upper: upper)
+        }
     }
 
     func resetConfiguration() {
@@ -200,19 +321,97 @@ private final class TapContext: @unchecked Sendable {
         let snapshot = self.lastSnapshot
         let eqEnabled = snapshot.eq.isEnabled
         let loudnessGain = snapshot.loudnessGain(effectiveDB: self.loudnessDB ?? snapshot.loudnessDB)
-        guard eqEnabled || loudnessGain != 1 else { return }
+        let fadeGain = snapshot.fadeGain
+        if eqEnabled || loudnessGain != 1 || fadeGain != 1 {
+            if eqEnabled {
+                self.apply(eq: snapshot.eq, force: false)
+            }
+            let eqGain: Float = eqEnabled ? powf(10, (snapshot.eq.preampDB + snapshot.eq.autoTrimDB) / 20) : 1
+            let gain = eqGain * loudnessGain * fadeGain
 
-        if eqEnabled {
-            self.apply(eq: snapshot.eq, force: false)
+            if self.isNonInterleaved {
+                self.processNonInterleaved(bufferList: bufferList, frameCount: frameCount, applyEQ: eqEnabled, gain: gain)
+            } else {
+                self.processInterleaved(bufferList: bufferList, frameCount: frameCount, applyEQ: eqEnabled, gain: gain)
+            }
         }
-        let eqGain: Float = eqEnabled ? powf(10, (snapshot.eq.preampDB + snapshot.eq.autoTrimDB) / 20) : 1
-        let gain = eqGain * loudnessGain
 
+        // Runs even on EQ passthrough, but only while a view observes;
+        // otherwise this is a single fast non-blocking check.
+        if AudioSpectrumState.shared.isObserved {
+            self.publishSpectrum(bufferList: bufferList, frameCount: frameCount)
+        }
+    }
+
+    /// Copies up to 512 mono samples into the pre-allocated split-complex
+    /// buffers, runs the real FFT, maps magnitudes logarithmically into
+    /// 16 bands (60 Hz–16 kHz), and publishes normalized 0...1 values.
+    private func publishSpectrum(bufferList: UnsafeMutablePointer<AudioBufferList>, frameCount: Int) {
+        guard let fftSetup, self.sampleRate > 0, frameCount > 0 else { return }
+        self.recomputeBandRangesIfNeeded()
+
+        let size = Self.fftSize
+        let half = size / 2
+        let count = min(frameCount, size)
+        let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
+        guard let firstBuffer = buffers.first, let firstData = firstBuffer.mData else { return }
+        let channels = max(1, self.channelCount)
+
+        // Pack even/odd mono samples (Hann-windowed) for vDSP_fft_zrip.
+        for index in 0 ..< half {
+            let evenIndex = index * 2
+            let oddIndex = evenIndex + 1
+            var evenSample: Float = 0
+            var oddSample: Float = 0
+            if evenIndex < count {
+                evenSample = self.monoSample(firstData: firstData, buffers: buffers, frame: evenIndex, channels: channels)
+            }
+            if oddIndex < count {
+                oddSample = self.monoSample(firstData: firstData, buffers: buffers, frame: oddIndex, channels: channels)
+            }
+            self.fftReal[index] = evenSample * self.hannWindow[evenIndex]
+            self.fftImag[index] = oddSample * self.hannWindow[oddIndex]
+        }
+
+        var splitComplex = DSPSplitComplex(realp: self.fftReal, imagp: self.fftImag)
+        vDSP_fft_zrip(fftSetup, &splitComplex, 1, Self.fftLog2Size, FFTDirection(kFFTDirection_Forward))
+        vDSP_zvabs(&splitComplex, 1, self.fftMagnitudes, 1, vDSP_Length(half))
+
+        for band in 0 ..< AudioSpectrumState.bandCount {
+            let range = self.bandRanges[band]
+            let lower = max(1, range.lower)
+            let upper = min(half, max(lower + 1, range.upper))
+            var peak: Float = 0
+            for bin in lower ..< upper {
+                let magnitude = self.fftMagnitudes[bin]
+                if magnitude > peak { peak = magnitude }
+            }
+            // Normalize: a full-scale component lands near N/4 after the
+            // Hann window; map -60...0 dBFS onto 0...1.
+            let scaled = peak / (Float(size) / 4)
+            let decibels = 20 * log10f(max(scaled, 1e-6))
+            self.bandScratch[band] = min(max((decibels + 60) / 60, 0), 1)
+        }
+        AudioSpectrumState.shared.publish(self.bandScratch)
+    }
+
+    private func monoSample(firstData: UnsafeRawPointer, buffers: UnsafeMutableAudioBufferListPointer, frame: Int, channels: Int) -> Float {
         if self.isNonInterleaved {
-            self.processNonInterleaved(bufferList: bufferList, frameCount: frameCount, applyEQ: eqEnabled, gain: gain)
-        } else {
-            self.processInterleaved(bufferList: bufferList, frameCount: frameCount, applyEQ: eqEnabled, gain: gain)
+            var sum: Float = 0
+            var validChannels = 0
+            for buffer in buffers {
+                guard let pointer = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
+                sum += pointer[frame]
+                validChannels += 1
+            }
+            guard validChannels > 0 else { return 0 }
+            return sum / Float(validChannels)
         }
+        let base = firstData.assumingMemoryBound(to: Float.self)
+        if channels > 1 {
+            return (base[frame * channels] + base[frame * channels + 1]) * 0.5
+        }
+        return base[frame]
     }
 
     private func apply(eq: EQSettings, force: Bool) {

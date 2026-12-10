@@ -49,6 +49,11 @@ struct EqualizerSettingsView: View {
                 ForEach(EQPreset.allCases.filter { $0 != .custom || self.settings.preset == .custom }) { Text($0.displayName).tag($0) }
             }
             .disabled(!self.settings.isEnabled)
+            if SettingsManager.shared.showAudioSpectrum {
+                AudioSpectrumView(isActive: PlayerService.shared?.isPlaying == true)
+                    .frame(height: 44)
+                    .padding(.vertical, 4)
+            }
             self.bands
                 .frame(height: 220)
                 .padding(.vertical, 8)
