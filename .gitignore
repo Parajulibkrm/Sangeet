@@ -10,3 +10,4 @@ Signing/*.provisionprofile
 Signing/*.mobileprovision
 raycast-extension/node_modules/
 raycast-extension/dist/
+.wrangler/
