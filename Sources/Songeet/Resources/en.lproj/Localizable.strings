@@ -13,11 +13,11 @@
 "Chapter" = "Chapter";
 
 "Sign Out Incomplete" = "Sign Out Incomplete";
-"Kaset could not remove saved sign-in data. Try signing out again before quitting." = "Kaset could not remove saved sign-in data. Try signing out again before quitting.";
+"Songeet could not remove saved sign-in data. Try signing out again before quitting." = "Songeet could not remove saved sign-in data. Try signing out again before quitting.";
 "Sign-In Cleanup Required" = "Sign-In Cleanup Required";
-"Kaset could not safely clear saved sign-in data. Retry before signing in again." = "Kaset could not safely clear saved sign-in data. Retry before signing in again.";
+"Songeet could not safely clear saved sign-in data. Retry before signing in again." = "Songeet could not safely clear saved sign-in data. Retry before signing in again.";
 "Sign-In Temporarily Unavailable" = "Sign-In Temporarily Unavailable";
-"Kaset could not read saved sign-in data. Retry to restore your session." = "Kaset could not read saved sign-in data. Retry to restore your session.";
+"Songeet could not read saved sign-in data. Retry to restore your session." = "Songeet could not read saved sign-in data. Retry to restore your session.";
 
 "Ask Gemini" = "Ask Gemini";
 "Ask about this video..." = "Ask about this video...";
@@ -41,7 +41,7 @@
 
 "Appearance" = "Appearance";
 "App Appearance" = "App Appearance";
-"Choose light or dark mode for Kaset, or match the macOS setting" = "Choose light or dark mode for Kaset, or match the macOS setting";
+"Choose light or dark mode for Songeet, or match the macOS setting" = "Choose light or dark mode for Songeet, or match the macOS setting";
 "Match System" = "Match System";
 "Light Mode" = "Light Mode";
 "Dark Mode" = "Dark Mode";
@@ -61,11 +61,11 @@
 "Turn on this extension?" = "Turn on this extension?";
 "Read and change pages" = "Read and change pages";
 "Other access requested" = "Other access requested";
-"Kaset can’t explain this request. Check Technical details before turning it on." = "Kaset can’t explain this request. Check Technical details before turning it on.";
+"Songeet can’t explain this request. Check Technical details before turning it on." = "Songeet can’t explain this request. Check Technical details before turning it on.";
 "No extra access requested" = "No extra access requested";
 "No webpage or sign-in access has been requested." = "No webpage or sign-in access has been requested.";
 "Technical details" = "Technical details";
-"Takes effect after restarting Kaset." = "Takes effect after restarting Kaset.";
+"Takes effect after restarting Songeet." = "Takes effect after restarting Songeet.";
 "Not Now" = "Not Now";
 "Turning On…" = "Turning On…";
 "Turn On" = "Turn On";
@@ -89,10 +89,10 @@
 "Replace what you last copied." = "Replace what you last copied.";
 "Add menu options" = "Add menu options";
 "Add its own actions to right-click menus." = "Add its own actions to right-click menus.";
-"See what’s open in Kaset" = "See what’s open in Kaset";
+"See what’s open in Songeet" = "See what’s open in Songeet";
 "Read the names and addresses of its webpages." = "Read the names and addresses of its webpages.";
 "Follow page changes" = "Follow page changes";
-"See when pages open or change in Kaset." = "See when pages open or change in Kaset.";
+"See when pages open or change in Songeet." = "See when pages open or change in Songeet.";
 "See website connections" = "See website connections";
 "See how pages connect to websites it can access." = "See how pages connect to websites it can access.";
 "Change website connections" = "Change website connections";
@@ -110,7 +110,7 @@
 "Music & YouTube" = "Music & YouTube";
 "Music Only" = "Music Only";
 "YouTube Only" = "YouTube Only";
-"YouTube Music is disabled in Kaset's App Mode settings." = "YouTube Music is disabled in Kaset's App Mode settings.";
+"YouTube Music is disabled in Songeet's App Mode settings." = "YouTube Music is disabled in Songeet's App Mode settings.";
 "Applying..." = "Applying...";
 "Remove Suggested Tracks" = "Remove Suggested Tracks";
 "This playlist cannot be edited." = "This playlist cannot be edited.";

@@ -23,6 +23,8 @@ struct MusicSettingsView: View {
                     ForEach(SettingsManager.PlaybackAudioQuality.allCases) { Text($0.displayName).tag($0) }
                 }
                 .help(String(localized: "Choose the preferred audio quality for YouTube Music playback"))
+                Toggle(String(localized: "Loudness Normalization"), isOn: self.$settings.loudnessNormalizationEnabled)
+                    .help(String(localized: "Automatically balance volume across tracks to a consistent -14 LUFS target."))
             }
             Section(String(localized: "Lyrics")) {
                 Toggle("Enable Synced Lyrics", isOn: self.$settings.syncedLyricsEnabled)

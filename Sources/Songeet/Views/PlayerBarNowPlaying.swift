@@ -127,7 +127,7 @@ struct PlayerBarNowPlaying: View {
     }
 
     private var artistName: String {
-        guard let track = self.track else { return String(localized: "Kaset") }
+        guard let track = self.track else { return String(localized: "Songeet") }
         return track.artistsDisplay.isEmpty ? String(localized: "Unknown Artist") : track.artistsDisplay
     }
 

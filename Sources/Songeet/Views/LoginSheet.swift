@@ -36,7 +36,7 @@ struct LoginSheet: View {
             Button(String(localized: "OK"), role: .cancel) { self.signOutFailurePresented = false }
         } message: {
             Text(
-                "Kaset could not remove saved sign-in data. Try signing out again before quitting.",
+                "Songeet could not remove saved sign-in data. Try signing out again before quitting.",
                 comment: "Sign-out durable storage failure message"
             )
         }
@@ -67,8 +67,8 @@ struct LoginSheet: View {
                 : String(localized: "Sign-In Cleanup Required"))
                 .font(.headline)
             Text(isUnavailable
-                ? String(localized: "Kaset could not read saved sign-in data. Retry to restore your session.")
-                : String(localized: "Kaset could not safely clear saved sign-in data. Retry before signing in again.", comment: "Failed login cleanup explanation"))
+                ? String(localized: "Songeet could not read saved sign-in data. Retry to restore your session.")
+                : String(localized: "Songeet could not safely clear saved sign-in data. Retry before signing in again.", comment: "Failed login cleanup explanation"))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 340)

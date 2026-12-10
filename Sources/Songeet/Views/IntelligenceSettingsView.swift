@@ -22,7 +22,7 @@ struct IntelligenceSettingsView: View {
                     set: { self.aiService.isDisabledByUser = !$0 }
                 ))
                 .disabled(self.aiService.availability != .available)
-                Text(String(localized: "When enabled, Kaset can add richer queue analysis, AI-powered playlist refinement, and lyrics explanations."))
+                Text(String(localized: "When enabled, Songeet can add richer queue analysis, AI-powered playlist refinement, and lyrics explanations."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -31,7 +31,7 @@ struct IntelligenceSettingsView: View {
                 Button(String(localized: "Refresh AI Status")) {
                     self.aiService.refreshAvailability()
                 }
-                Text(String(localized: "Kaset creates fresh AI sessions per request. Refresh the status if Apple Intelligence finishes downloading or becomes available while the app is open."))
+                Text(String(localized: "Songeet creates fresh AI sessions per request. Refresh the status if Apple Intelligence finishes downloading or becomes available while the app is open."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

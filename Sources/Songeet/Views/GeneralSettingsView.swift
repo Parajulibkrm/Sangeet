@@ -88,15 +88,9 @@ struct GeneralSettingsView: View {
     private var aboutSection: some View {
         Section(String(localized: "About")) {
             LabeledContent(String(localized: "Version"), value: Self.appVersion)
-            if let url = URL(string: "https://github.com/sozercan/kaset") {
-                Link(destination: url) {
-                    HStack {
-                        Text(String(localized: "GitHub"))
-                        Spacer()
-                        Image(systemName: "arrow.up.forward.square").foregroundStyle(.secondary)
-                    }
-                }
-            }
+            Text(String(localized: "Native macOS YouTube Music player (UI derived from Kaset, stream engine inspired by ytm-rs)"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

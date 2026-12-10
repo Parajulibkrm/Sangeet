@@ -9,7 +9,7 @@ final class SettingsManager {
     enum Key: String {
         case appearance, appSource, appExperience, showNowPlayingNotifications, defaultLaunchPage
         case hapticFeedbackEnabled, rememberPlaybackSettings, lastFMEnabled, enabledServices
-        case scrobblePercentThreshold, scrobbleMinSeconds, mediaControlStyle, playbackAudioQuality
+        case scrobblePercentThreshold, scrobbleMinSeconds, mediaControlStyle, playbackAudioQuality, loudnessNormalizationEnabled
         case syncedLyricsEnabled, romanizationEnabled, contentLanguage, keepMiniPlayerOnTop, keepYouTubeVideoOnTop
         case smartShuffleEnabled, smartShuffleSuggestEveryN, smartShuffleBurst, smartShuffleSuggestionsAhead
         case ambientBackdropEnabled, ambientBackdropStyle, popOutVideoOnNavigateAway, autoAdvanceShorts
@@ -111,6 +111,10 @@ final class SettingsManager {
         didSet { self.save(self.playbackAudioQuality.rawValue, .playbackAudioQuality) }
     }
 
+    var loudnessNormalizationEnabled: Bool {
+        didSet { self.save(self.loudnessNormalizationEnabled, .loudnessNormalizationEnabled) }
+    }
+
     var showNowPlayingNotifications: Bool {
         didSet { self.save(self.showNowPlayingNotifications, .showNowPlayingNotifications) }
     }
@@ -187,6 +191,7 @@ final class SettingsManager {
         self.defaultLaunchPage = load.raw(.defaultLaunchPage, .home)
         self.mediaControlStyle = load.raw(.mediaControlStyle, .nextPreviousTrack)
         self.playbackAudioQuality = load.raw(.playbackAudioQuality, .auto)
+        self.loudnessNormalizationEnabled = load.value(.loudnessNormalizationEnabled, true)
         self.showNowPlayingNotifications = load.value(.showNowPlayingNotifications, true)
         self.hapticFeedbackEnabled = load.value(.hapticFeedbackEnabled, true)
         self.rememberPlaybackSettings = load.value(.rememberPlaybackSettings, false)

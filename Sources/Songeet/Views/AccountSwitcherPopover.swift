@@ -42,7 +42,7 @@ struct AccountSwitcherPopover: View {
             Button(String(localized: "OK"), role: .cancel) { self.signOutFailurePresented = false }
         } message: {
             Text(
-                "Kaset could not remove saved sign-in data. Try signing out again before quitting.",
+                "Songeet could not remove saved sign-in data. Try signing out again before quitting.",
                 comment: "Sign-out durable storage failure message"
             )
         }

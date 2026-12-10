@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var isTerminating = false
 
     func applicationWillFinishLaunching(_: Notification) {
+        URLCache.shared = URLCache(memoryCapacity: 2 * 1024 * 1024, diskCapacity: 20 * 1024 * 1024)
         SettingsManager.shared.appearance.apply()
     }
 
@@ -54,7 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UITestConfig.isUITestMode
     }
 
-    func applicationDidResignActive(_: Notification) {}
+    func applicationDidResignActive(_: Notification) {
+        APICache.shared.pruneExpired()
+    }
 
     func applicationDidBecomeActive(_: Notification) {
         let application = NSApplication.shared
@@ -78,6 +81,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !UITestConfig.isUITestMode, !self.isTerminating else { return true }
         sender.orderOut(nil)
+        ImageCache.shared.trimMemoryCache()
+        APICache.shared.trimForBackground()
+        URLCache.shared.removeAllCachedResponses()
         return false
     }
 

@@ -39,7 +39,7 @@ struct MusicDetail: View {
         if item.requiresSignIn, !self.authService.hasPersonalAccount {
             SignInRequiredView(
                 title: String(localized: "Sign in to use \(item.displayName)"),
-                message: String(localized: "Kaset works without login for public browsing, search, and playback. Sign in to access personal music collections.")
+                message: String(localized: "Songeet works without login for public browsing, search, and playback. Sign in to access personal music collections.")
             )
         } else {
             switch item {

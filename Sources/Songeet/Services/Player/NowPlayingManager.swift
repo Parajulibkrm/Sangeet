@@ -148,7 +148,7 @@ final class NowPlayingManager {
             self.artworkTask?.cancel()
             if let url = track.thumbnailURL {
                 self.artworkTask = Task { [weak self] in
-                    guard let image = await ImageCache.shared.image(for: url) else { return }
+                    guard let image = await ImageCache.shared.image(for: url, targetSize: CGSize(width: 256, height: 256)) else { return }
                     guard !Task.isCancelled, let self, self.lastArtworkURL == url else { return }
                     self.cachedArtwork = image
                     self.updateNowPlaying()
@@ -215,6 +215,7 @@ final class NowPlayingManager {
         withObservationTracking {
             let useNextPrev = self.settings.mediaControlStyle == .nextPreviousTrack
             NativeMusicPlayer.shared.setPlaybackAudioQuality(self.settings.playbackAudioQuality)
+            NativeMusicPlayer.shared.setLoudnessNormalizationEnabled(self.settings.loudnessNormalizationEnabled)
             MPRemoteCommandCenter.shared().skipForwardCommand.isEnabled = !useNextPrev
             MPRemoteCommandCenter.shared().skipBackwardCommand.isEnabled = !useNextPrev
         } onChange: { [weak self] in

@@ -4,7 +4,14 @@ import ImageIO
 import Synchronization
 
 actor ImageCache {
-    static let shared = ImageCache(directory: URL.cachesDirectory.appending(path: "com.kaset.imagecache", directoryHint: .isDirectory))
+    static let shared = ImageCache(directory: URL.cachesDirectory.appending(path: "com.songeet.imagecache", directoryHint: .isDirectory), session: ImageCache.makeImageSession())
+
+    static func makeImageSession() -> URLSession {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = nil
+        configuration.httpMaximumConnectionsPerHost = 4
+        return URLSession(configuration: configuration)
+    }
 
     private let memory: Mutex<NSCache<NSString, NSImage>>
     private let directory: URL
@@ -14,10 +21,10 @@ actor ImageCache {
     private var images: [String: Task<NSImage?, Never>] = [:]
     private var downloads: [URL: Task<Data?, Never>] = [:]
 
-    init(directory: URL, maxDiskSize: Int64 = 200 * 1024 * 1024, session: URLSession = .shared) {
+    init(directory: URL, maxDiskSize: Int64 = 100 * 1024 * 1024, session: URLSession = ImageCache.makeImageSession()) {
         let memory = NSCache<NSString, NSImage>()
-        memory.countLimit = 200
-        memory.totalCostLimit = 50 * 1024 * 1024
+        memory.countLimit = 80
+        memory.totalCostLimit = 16 * 1024 * 1024
         self.memory = Mutex(memory)
         self.directory = directory
         self.maxDiskSize = maxDiskSize
@@ -28,6 +35,10 @@ actor ImageCache {
 
     nonisolated func cachedImage(for url: URL, targetSize: CGSize? = nil) -> NSImage? {
         self.memory.withLock { $0.object(forKey: Self.key(url, targetSize) as NSString) }
+    }
+
+    nonisolated func trimMemoryCache() {
+        self.memory.withLock { $0.removeAllObjects() }
     }
 
     func image(for url: URL, targetSize: CGSize? = nil) async -> NSImage? {
@@ -134,15 +145,21 @@ actor ImageCache {
     }
 
     private static func decode(_ data: Data, targetSize: CGSize?) async -> NSImage? {
-        guard let targetSize,
-              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: NSNumber(value: false)] as CFDictionary),
+        let maxPixelSize: Double = if let targetSize {
+            min(max(targetSize.width, targetSize.height) * 2, 640)
+        } else {
+            512
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: NSNumber(value: false)] as CFDictionary),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: NSNumber(value: true),
                   kCGImageSourceShouldCacheImmediately: NSNumber(value: true),
                   kCGImageSourceCreateThumbnailWithTransform: NSNumber(value: true),
-                  kCGImageSourceThumbnailMaxPixelSize: NSNumber(value: Double(max(targetSize.width, targetSize.height) * 2)),
+                  kCGImageSourceThumbnailMaxPixelSize: NSNumber(value: maxPixelSize),
               ] as CFDictionary)
         else { return NSImage(data: data) }
+        // Cache cost is image.width * image.height * 4 (see image(for:targetSize:)),
+        // which is accurate here because the point size equals the pixel size.
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 
