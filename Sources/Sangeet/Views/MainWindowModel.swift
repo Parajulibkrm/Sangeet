@@ -22,6 +22,7 @@ enum MainWindowSheet: Identifiable {
 final class MainWindowModel {
     @ObservationIgnored let services: AppServices
     private(set) var pages: MusicPages
+    private(set) var youtube: YouTubeViewModelStore
     var musicRoute: MusicRoute? {
         didSet {
             if oldValue != self.musicRoute {
@@ -30,6 +31,7 @@ final class MainWindowModel {
         }
     }
 
+    var videoRoute: YouTubeNavigationItem? = .home
     var sheet: MainWindowSheet?
     var isCommandBarPresented = false
     var searchFocusTrigger = false
@@ -42,6 +44,7 @@ final class MainWindowModel {
     init(services: AppServices) {
         self.services = services
         self.pages = MusicPages(client: services.client)
+        self.youtube = YouTubeViewModelStore(client: services.youtubeClient)
         self.musicRoute = .item(SettingsManager.shared.launchNavigationItem)
     }
 
@@ -53,8 +56,12 @@ final class MainWindowModel {
         set { self.musicRoute = newValue.map(MusicRoute.item) }
     }
 
+    private var source: AppSource {
+        SettingsManager.shared.appSource
+    }
+
     var canRefreshHome: Bool {
-        self.musicRoute == .item(.home)
+        self.source == .music ? self.musicRoute == .item(.home) : self.videoRoute == .home
     }
 
     func select(_ route: MusicRoute) {
@@ -71,11 +78,19 @@ final class MainWindowModel {
         }
     }
 
-    func show(_ item: NavigationItem) {
-        self.musicRoute = .item(item)
+    func show(_ item: NavigationItem, video: YouTubeNavigationItem) {
+        if self.source == .video {
+            self.videoRoute = video
+        } else {
+            self.musicRoute = .item(item)
+        }
     }
 
     func activateSearch() {
+        guard self.source == .music else {
+            self.videoRoute = .search
+            return
+        }
         guard self.musicRoute != .item(.search) else {
             self.reselect(.search)
             return
@@ -90,7 +105,7 @@ final class MainWindowModel {
     }
 
     var supportsCommandBar: Bool {
-        Self.platformSupportsCommandBar && self.services.auth.hasPersonalAccount
+        Self.platformSupportsCommandBar && self.source == .music && self.services.auth.hasPersonalAccount
     }
 
     static var platformSupportsCommandBar: Bool {
@@ -107,7 +122,11 @@ final class MainWindowModel {
 
     func refreshHome() async {
         guard self.canRefreshHome else { return }
-        await self.pages.home.refresh()
+        if self.source == .music {
+            await self.pages.home.refresh()
+        } else {
+            await self.youtube.home.refresh()
+        }
     }
 
     func rebuildPages(accountId: String? = nil) {
@@ -123,6 +142,7 @@ final class MainWindowModel {
 
     func rebuildForLanguageChange() {
         self.rebuildPages(accountId: self.services.accounts.currentAccount?.id)
+        self.youtube = YouTubeViewModelStore(client: self.services.youtubeClient)
     }
 
     func normalizeGuestSelections() {
@@ -130,6 +150,9 @@ final class MainWindowModel {
         case let .item(item) where item.requiresSignIn: self.musicRoute = .item(.home)
         case .pinned: self.musicRoute = nil
         default: break
+        }
+        if self.videoRoute?.requiresSignIn == true {
+            self.videoRoute = .home
         }
     }
 

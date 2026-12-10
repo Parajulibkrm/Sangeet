@@ -69,6 +69,7 @@ struct SessionLifecycle: ViewModifier {
         let crossedSignOut = old.isLoggedIn && !isReauth
         if crossedSignOut {
             self.player.session.clearPlaybackForSignOut()
+            self.services.youtubePlayer.stop()
         }
         let refreshesGuestContent = crossedSignOut || old.isInitializing || isReauth
         if refreshesGuestContent {
@@ -112,6 +113,7 @@ struct SessionLifecycle: ViewModifier {
         if enabled {
             self.resetContent(accountId: nil)
             self.player.session.clearPlaybackForGuestStartup()
+            self.services.youtubePlayer.stop()
             self.model.normalizeGuestSelections()
             self.refreshGuestContent()
         } else {
@@ -129,6 +131,7 @@ struct SessionLifecycle: ViewModifier {
         let isInitialResolution = old == nil && new != nil && !self.model.hasRenderedAuthenticatedContent
         if !isInitialResolution {
             self.services.client.resetSessionStateForAccountSwitch()
+            self.services.youtubeClient.resetSessionStateForAccountSwitch()
             self.likes.clearCache()
             LibraryMutationActions.cancelAllPendingLibraryMutations()
             if !self.settings.appExperience.includesMusic {
@@ -154,6 +157,7 @@ struct SessionLifecycle: ViewModifier {
             URLCache.shared.removeAllCachedResponses()
             guard hasAccount else { return }
             self.model.pages.history.reset()
+            self.model.youtube.resetForAccountChange()
             DiagnosticsLogger.auth.info("Account switched, refreshing content and current track metadata...")
             guard self.settings.appExperience.includesMusic else { return }
             let videoId = self.player.currentTrack?.videoId
@@ -170,16 +174,24 @@ struct SessionLifecycle: ViewModifier {
         if self.settings.appExperience.includesMusic {
             self.player.session.reloadCurrentTrackForIdentitySwitch(invalidatesLikeSession: self.accounts.currentAccount?.id != verifiedId)
         }
+        if self.settings.appExperience.includesVideo, self.services.youtubePlayer.currentVideo != nil {
+            self.services.youtubePlayer.reloadCurrentVideoForIdentitySwitch()
+        }
     }
 
     private func resetContent(accountId: String?) {
         self.services.client.resetSessionStateForAccountSwitch()
+        self.services.youtubeClient.resetSessionStateForAccountSwitch()
         self.model.rebuildPages(accountId: accountId)
+        self.model.youtube.resetForAccountChange()
     }
 
     private func reloadPlayback(cookieFree: Bool) {
         if self.settings.appExperience.includesMusic {
             self.player.session.reloadCurrentTrackForAuthDataStoreChange(usesCookieFreeDataStore: cookieFree)
+        }
+        if self.settings.appExperience.includesVideo {
+            self.services.youtubePlayer.reloadCurrentVideoForAuthDataStoreChange(usesCookieFreeDataStore: cookieFree)
         }
     }
 
@@ -208,6 +220,9 @@ struct SessionLifecycle: ViewModifier {
                 if self.services.podcasts.availability != .unavailable {
                     await self.model.pages.podcasts.refresh()
                 }
+            }
+            if self.settings.appExperience.includesVideo {
+                await self.model.youtube.refreshGuestContent()
             }
         }
     }

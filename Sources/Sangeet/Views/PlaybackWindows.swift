@@ -14,12 +14,30 @@ struct PlaybackWindows: ViewModifier {
         self.services.player
     }
 
+    private var youtube: YouTubePlayerService {
+        self.services.youtubePlayer
+    }
+
     func body(content: Content) -> some View {
         content
+            .task { NowPlayingManager.shared.configureYouTubeRouting(youtubePlayerService: self.youtube, arbiter: self.services.arbiter) }
             .onChange(of: self.player.isPlaying) { _, isPlaying in
                 guard isPlaying else { return }
                 EqualizerService.shared.retryStartIfEnabled()
                 self.services.arbiter.musicDidStartPlaying()
+            }
+            .onChange(of: self.youtube.surfaceLocation) { _, location in
+                if location == .floating {
+                    YouTubeVideoWindowController.shared.show(youtubePlayerService: self.youtube, authService: self.services.auth)
+                } else {
+                    YouTubeVideoWindowController.shared.close()
+                }
+            }
+            .onChange(of: self.youtube.popInRequest) { _, request in
+                guard request != nil else { return }
+                guard self.settings.appExperience.includesVideo else { return self.youtube.consumePopInRequest() }
+                self.settings.appSource = .video
+                self.showMainWindow()
             }
             .onChange(of: self.player.showVideo) { _, showVideo in
                 if showVideo {
@@ -28,9 +46,39 @@ struct PlaybackWindows: ViewModifier {
                     VideoWindowController.shared.close()
                 }
             }
+            .onChange(of: self.settings.appSource) { _, source in
+                guard source == .video else { return }
+                self.player.showLyrics = false
+                self.player.showQueue = false
+            }
+            .onChange(of: self.settings.appExperience) { self.experienceChanged($1) }
             .onChange(of: self.player.isMiniPlayerVisible) { self.miniPlayerVisibilityChanged($1) }
             .onChange(of: self.player.miniPlayerPanel) { MiniPlayerWindowController.shared.syncWindowState() }
             .onChange(of: self.settings.keepMiniPlayerOnTop) { MiniPlayerWindowController.shared.syncWindowState() }
+            .onChange(of: self.settings.keepYouTubeVideoOnTop) { YouTubeVideoWindowController.shared.syncWindowState() }
+    }
+
+    private func experienceChanged(_ experience: AppExperience) {
+        if !experience.includesVideo {
+            self.youtube.stop()
+            YouTubeVideoWindowController.shared.close()
+        }
+        if experience.includesMusic {
+            self.player.session.resumeAfterExperienceChange()
+        } else {
+            let restoresMainWindow = self.player.isMiniPlayerVisible && self.player.presentation.closeMiniPlayer()
+            self.player.session.tearDownForExperienceChange()
+            self.player.showFullScreenPlayer = false
+            MiniPlayerWindowController.shared.close()
+            if restoresMainWindow {
+                _ = self.player.presentation.consumeMiniPlayerMainWindowRestoreRequest()
+                self.showMainWindow()
+            }
+            VideoWindowController.shared.close()
+            self.model.isCommandBarPresented = false
+            AppIntentsBridge.shared.updateLibrary(.empty)
+        }
+        EqualizerService.shared.syncForAppExperience()
     }
 
     private func miniPlayerVisibilityChanged(_ isVisible: Bool) {

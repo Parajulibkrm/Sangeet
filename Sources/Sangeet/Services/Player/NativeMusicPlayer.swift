@@ -901,21 +901,33 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             self.reportWatchtime(videoId: previous.videoId, at: self.lastPosition)
             self.stopReporting(videoId: previous.videoId)
         }
+        let preservedToken = self.currentLoad?.token ?? UUID().uuidString
+        let wantsPlayback = self.currentLoad?.wantsPlayback ?? true
         self.stagedNext = nil
         self.observedCurrentItem = item
+        self.currentLoad = MusicWebLoad(
+            videoId: staged.videoId,
+            startAt: 0,
+            wantsPlayback: wantsPlayback,
+            token: preservedToken
+        )
         self.currentStream = staged.stream
         self.lastResolvedStream = staged.stream
         AudioDSPState.shared.setLoudnessDB(staged.stream.loudnessDB)
         self.resetSponsorBlockState()
         PlayerService.shared?.currentStreamDescription = staged.stream.qualityDescription
         self.scheduleBackgroundCachingIfNeeded(for: staged.stream)
-        self.startSponsorBlockFetch(for: staged.stream, token: self.currentLoad?.token)
+        self.startSponsorBlockFetch(for: staged.stream, token: preservedToken)
         self.retriesUsed = 0
         self.triedSecondHost = false
         self.reportedPlaybackStart = false
         self.lastWatchtimeReportAt = nil
         self.lastPosition = 0
         self.stallSince = nil
+        if wantsPlayback {
+            self.applyVolume()
+            self.avPlayer.play()
+        }
         self.reportPlaybackStartIfNeeded()
         self.emitState()
     }
@@ -935,9 +947,18 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     private func handleItemNotification(kind: String, item: AVPlayerItem?, error: Error?) {
         switch kind {
         case "ended":
-            guard let item, item === self.observedCurrentItem, item === self.avPlayer.currentItem,
-                  self.stagedNext == nil, let load = self.currentLoad, let stream = self.currentStream
+            guard let item, item === self.observedCurrentItem,
+                  let load = self.currentLoad, let stream = self.currentStream
             else { return }
+            // AVQueuePlayer advances `currentItem` (to the next queued item or nil)
+            // before our async main-actor handler runs, so NEVER require
+            // `item === self.avPlayer.currentItem` here.
+            if let staged = self.stagedNext, staged.item === self.avPlayer.currentItem {
+                self.handleCurrentItemChange()
+                return
+            }
+            self.observedCurrentItem = nil
+            self.stagedNext = nil
             self.lastPosition = self.durationSeconds()
             self.reportWatchtimeNow()
             self.stopReporting(videoId: stream.videoId)

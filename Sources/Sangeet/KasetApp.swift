@@ -92,10 +92,12 @@ struct KasetApp: App {
         let session = self.services.player.session
         if self.services.auth.didSignOut {
             session.clearPlaybackForSignOut()
+            self.services.youtubePlayer.stop()
         } else if self.services.auth.state.isLoggedIn {
             session.clearGuestPlaybackForAuthenticatedStartup()
         } else {
             session.clearPlaybackForGuestStartup()
+            self.services.youtubePlayer.stop()
         }
     }
 

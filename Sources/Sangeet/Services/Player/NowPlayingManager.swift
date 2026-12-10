@@ -27,10 +27,18 @@ final class NowPlayingManager {
         case claim
     }
 
+    struct ActiveVideoClaim: Equatable {
+        let title: String
+        let artist: String
+        let playbackState: NativeClaimPlaybackState
+    }
+
     static let shared = NowPlayingManager()
     static let defaultSkipInterval: TimeInterval = 15
 
     private var playerService: PlayerService?
+    private weak var youtubePlayerService: YouTubePlayerService?
+    private weak var playbackArbiter: PlaybackArbiter?
     private var ownership: NativeNowPlayingOwnership = .none
     private var playbackObservation = UUID()
     private var lastArtworkURL: URL?
@@ -42,6 +50,15 @@ final class NowPlayingManager {
     private var lastPublishedProgress: TimeInterval = 0
     private var lastPublishedAt: Date?
     private var lastPublishedHadArtwork = false
+    private var lastVideoArtworkURL: URL?
+    private var cachedVideoArtwork: NSImage?
+    private var videoArtworkTask: Task<Void, Never>?
+    private var lastPublishedVideoId: String?
+    private var lastPublishedVideoIsPlaying: Bool?
+    private var lastPublishedVideoDuration: TimeInterval = 0
+    private var lastPublishedVideoProgress: TimeInterval = 0
+    private var lastPublishedVideoAt: Date?
+    private var lastPublishedVideoHadArtwork = false
     private let settings = SettingsManager.shared
     private let commands: AsyncStream<(RemoteMusicCommandPayload, Double)>
     private let ingress: AsyncStream<(RemoteMusicCommandPayload, Double)>.Continuation
@@ -50,7 +67,10 @@ final class NowPlayingManager {
         (self.commands, self.ingress) = AsyncStream.makeStream()
     }
 
-    static func desiredClaim(state: MusicPlaybackState, hasTrack: Bool) -> NowPlayingClaim {
+    static func desiredClaim(state: MusicPlaybackState, hasTrack: Bool, activeVideo: ActiveVideoClaim? = nil) -> NowPlayingClaim {
+        if let activeVideo {
+            return .claim(title: activeVideo.title, artist: activeVideo.artist, playbackState: activeVideo.playbackState)
+        }
         switch state {
         case .playing: return .stateOnly(.playing)
         case .buffering, .loading: return .handsOff
@@ -111,15 +131,31 @@ final class NowPlayingManager {
         }
     }
 
+    func configureYouTubeRouting(youtubePlayerService: YouTubePlayerService, arbiter: PlaybackArbiter) {
+        self.youtubePlayerService = youtubePlayerService
+        self.playbackArbiter = arbiter
+        self.observePlayback()
+    }
+
     func receive(_ payload: RemoteMusicCommandPayload) {
         self.ingress.yield((payload, Date().timeIntervalSince1970 * 1000))
     }
 
     @discardableResult
     func handleAppIntentCommand(_ payload: RemoteMusicCommandPayload) -> Bool {
-        guard let player = self.playerService, Self.hasTransportTarget(player: player) else { return false }
+        guard let player = self.playerService, Self.hasTransportTarget(player: player, routesToYouTubeVideo: self.routesToVideo) else { return false }
         self.receive(payload)
         return true
+    }
+
+    private var routesToVideo: Bool {
+        self.playbackArbiter?.routesMediaKeysToVideo == true
+    }
+
+    private var activeVideoClaim: ActiveVideoClaim? {
+        guard self.routesToVideo, let youtube = self.youtubePlayerService, let video = youtube.currentVideo else { return nil }
+        let state: NativeClaimPlaybackState = youtube.isPlaying || youtube.isPlaybackLoading ? .playing : .paused
+        return ActiveVideoClaim(title: video.title, artist: video.channelName ?? "", playbackState: state)
     }
 
     private var usesSkipStyle: Bool {
@@ -127,6 +163,10 @@ final class NowPlayingManager {
     }
 
     private func updateNowPlaying() {
+        if self.routesToVideo {
+            self.updateNowPlayingVideo()
+            return
+        }
         guard let player = self.playerService else { return }
         let center = MPNowPlayingInfoCenter.default()
 
@@ -186,12 +226,82 @@ final class NowPlayingManager {
         )
         center.publishFullMetadata(metadata)
         self.ownership = .claim
+        self.lastPublishedVideoId = nil
         self.lastPublishedTrackId = track.videoId
         self.lastPublishedIsPlaying = isPlaying
         self.lastPublishedDuration = duration
         self.lastPublishedProgress = progress
         self.lastPublishedAt = now
         self.lastPublishedHadArtwork = hasArtwork
+    }
+
+    private func updateNowPlayingVideo() {
+        guard let youtube = self.youtubePlayerService else { return }
+        let center = MPNowPlayingInfoCenter.default()
+
+        guard let video = youtube.currentVideo else {
+            if self.ownership != .none {
+                center.playbackState = .stopped
+                center.clearNowPlayingInfo()
+                self.ownership = .none
+            }
+            self.lastVideoArtworkURL = nil
+            self.cachedVideoArtwork = nil
+            self.videoArtworkTask?.cancel()
+            return
+        }
+
+        if video.thumbnailURL != self.lastVideoArtworkURL {
+            self.lastVideoArtworkURL = video.thumbnailURL
+            self.cachedVideoArtwork = nil
+            self.videoArtworkTask?.cancel()
+            if let url = video.thumbnailURL {
+                self.videoArtworkTask = Task { [weak self] in
+                    guard let image = await ImageCache.shared.image(for: url, targetSize: CGSize(width: 256, height: 256)) else { return }
+                    guard !Task.isCancelled, let self, self.lastVideoArtworkURL == url else { return }
+                    self.cachedVideoArtwork = image
+                    self.updateNowPlaying()
+                }
+            }
+        }
+
+        let isPlaying = youtube.isPlaying || youtube.isPlaybackLoading
+        let duration = youtube.duration
+        let progress = youtube.progress
+        let hasArtwork = self.cachedVideoArtwork != nil
+        let now = Date()
+
+        let videoChanged = self.lastPublishedVideoId != video.videoId
+        let stateChanged = self.lastPublishedVideoIsPlaying != isPlaying
+        let durationChanged = abs(self.lastPublishedVideoDuration - duration) > 0.5
+        let artworkChanged = self.lastPublishedVideoHadArtwork != hasArtwork
+        let expectedProgress: TimeInterval = if let lastAt = self.lastPublishedVideoAt, self.lastPublishedVideoIsPlaying == true {
+            self.lastPublishedVideoProgress + now.timeIntervalSince(lastAt)
+        } else {
+            self.lastPublishedVideoProgress
+        }
+        let seeked = abs(progress - expectedProgress) > 1.5
+
+        guard videoChanged || stateChanged || durationChanged || artworkChanged || seeked else { return }
+
+        let metadata = NativeNowPlayingMetadata(
+            title: video.title,
+            artist: video.channelName ?? "",
+            album: nil,
+            duration: duration,
+            elapsedTime: progress,
+            isPlaying: isPlaying,
+            artwork: self.cachedVideoArtwork
+        )
+        center.publishFullMetadata(metadata)
+        self.ownership = .claim
+        self.lastPublishedTrackId = nil
+        self.lastPublishedVideoId = video.videoId
+        self.lastPublishedVideoIsPlaying = isPlaying
+        self.lastPublishedVideoDuration = duration
+        self.lastPublishedVideoProgress = progress
+        self.lastPublishedVideoAt = now
+        self.lastPublishedVideoHadArtwork = hasArtwork
     }
 
     private func observePlayback() {
@@ -202,6 +312,12 @@ final class NowPlayingManager {
             _ = self.playerService?.currentTrack
             _ = self.playerService?.duration
             _ = self.playerService?.progress
+            _ = self.activeVideoClaim
+            _ = self.youtubePlayerService?.currentVideo
+            _ = self.youtubePlayerService?.isPlaying
+            _ = self.youtubePlayerService?.isPlaybackLoading
+            _ = self.youtubePlayerService?.duration
+            _ = self.youtubePlayerService?.progress
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.playbackObservation == observation else { return }
@@ -256,8 +372,11 @@ final class NowPlayingManager {
     }
 
     private func handle(_ payload: RemoteMusicCommandPayload, issuedAt: Double) async {
-        guard let player = self.playerService else { return }
-        await Self.handleMusic(payload, issuedAt: issuedAt, player: player, usesSkipStyle: self.usesSkipStyle)
+        if self.routesToVideo, let youtube = self.youtubePlayerService {
+            await self.handleVideo(payload, issuedAt: issuedAt, youtube: youtube)
+        } else if let player = self.playerService {
+            await Self.handleMusic(payload, issuedAt: issuedAt, player: player, usesSkipStyle: self.usesSkipStyle)
+        }
     }
 
     static func handleMusic(_ payload: RemoteMusicCommandPayload, issuedAt: Double, player: PlayerService, usesSkipStyle: Bool) async {
@@ -285,5 +404,22 @@ final class NowPlayingManager {
     private static func skip(_ interval: TimeInterval, _ direction: RemoteMusicCommandDirection, player: PlayerService) async {
         guard interval.isFinite, !player.isShowingAd, !player.hasNoLoadedMusicPlayback || !player.queueEntries.isEmpty else { return }
         await player.seek(to: max(0, player.progress + (direction == .forward ? interval : -interval)))
+    }
+
+    private func handleVideo(_ payload: RemoteMusicCommandPayload, issuedAt: Double, youtube: YouTubePlayerService) async {
+        let seek = { (delta: TimeInterval) in youtube.handleRemoteSeek(to: max(0, youtube.progress + delta), issuedAtMilliseconds: issuedAt) }
+        switch payload {
+        case .play: youtube.handleRemoteResume(issuedAtMilliseconds: issuedAt)
+        case .pause: youtube.handleRemotePause(issuedAtMilliseconds: issuedAt)
+        case .togglePlayPause: youtube.handleRemoteTogglePlayPause(issuedAtMilliseconds: issuedAt)
+        case let .nextPrevious(direction) where self.usesSkipStyle:
+            seek(direction == .forward ? Self.defaultSkipInterval : -Self.defaultSkipInterval)
+        case let .skip(interval, direction) where interval.isFinite: seek(direction == .forward ? interval : -interval)
+        case .skip: return
+        case .nextPrevious(.forward), .trackNavigation(.forward): await youtube.handleRemoteSkipForward(issuedAtMilliseconds: issuedAt)
+        case .nextPrevious(.backward), .trackNavigation(.backward): youtube.handleRemoteSkipBackward(issuedAtMilliseconds: issuedAt)
+        case let .absoluteSeek(position) where position.isFinite: youtube.handleRemoteSeek(to: position, issuedAtMilliseconds: issuedAt)
+        case .absoluteSeek: return
+        }
     }
 }

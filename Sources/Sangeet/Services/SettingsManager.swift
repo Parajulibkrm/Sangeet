@@ -129,6 +129,10 @@ final class SettingsManager {
         didSet { self.save(self.loudnessNormalizationEnabled, .loudnessNormalizationEnabled) }
     }
 
+    var ambientBackdropStyle: AmbientBackdropStyle {
+        didSet { self.save(self.ambientBackdropStyle.rawValue, .ambientBackdropStyle) }
+    }
+
     var showNowPlayingNotifications: Bool {
         didSet { self.save(self.showNowPlayingNotifications, .showNowPlayingNotifications) }
     }
@@ -198,9 +202,9 @@ final class SettingsManager {
         }
         let load = Loader(defaults: defaults)
         self.appearance = load.raw(.appearance, .system)
-        let experience = load.raw(.appExperience, AppExperience.musicOnly)
+        let experience = load.raw(.appExperience, AppExperience.both)
         self.appExperience = experience
-        self.appSource = .music
+        self.appSource = load.source(for: experience)
         self.contentLanguage = load.raw(.contentLanguage, .system)
         self.defaultLaunchPage = load.raw(.defaultLaunchPage, .home)
         self.mediaControlStyle = load.raw(.mediaControlStyle, .nextPreviousTrack)
@@ -220,6 +224,7 @@ final class SettingsManager {
         self.smartShuffleBurst = load.clamped(.smartShuffleBurst, 1, Self.smartShuffleBurstRange)
         self.smartShuffleSuggestionsAhead = load.clamped(.smartShuffleSuggestionsAhead, 20, Self.smartShuffleSuggestionsAheadRange)
         self.ambientBackdropEnabled = load.value(.ambientBackdropEnabled, true)
+        self.ambientBackdropStyle = load.raw(.ambientBackdropStyle, AmbientBackdropStyle.soft).nonOff
         self.popOutVideoOnNavigateAway = load.value(.popOutVideoOnNavigateAway, true)
         self.autoAdvanceShorts = load.value(.autoAdvanceShorts, true)
         self.showYouTubeControlsOnVideo = load.value(.showYouTubeControlsOnVideo, false)
@@ -239,6 +244,10 @@ final class SettingsManager {
     var lastFMEnabled: Bool {
         get { self.isServiceEnabled("Last.fm") }
         set { self.setServiceEnabled("Last.fm", newValue) }
+    }
+
+    var resolvedAmbientStyle: AmbientBackdropStyle {
+        self.ambientBackdropEnabled ? self.ambientBackdropStyle : .off
     }
 
     var launchNavigationItem: NavigationItem {
@@ -308,6 +317,12 @@ private struct Loader {
         self.defaults.set(["Last.fm": legacy], forKey: SettingsManager.Key.enabledServices.name)
         self.defaults.removeObject(forKey: legacyKey)
         return ["Last.fm": legacy]
+    }
+}
+
+private extension AmbientBackdropStyle {
+    var nonOff: AmbientBackdropStyle {
+        self == .off ? .soft : self
     }
 }
 

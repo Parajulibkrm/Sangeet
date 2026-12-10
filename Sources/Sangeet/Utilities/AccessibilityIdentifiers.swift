@@ -2,7 +2,7 @@ import Foundation
 
 enum AccessibilityID {
     static func isAuxiliaryPlayerWindowIdentifier(_ identifier: String?) -> Bool {
-        [VideoWindow.container, MiniPlayer.container].contains(identifier)
+        [VideoWindow.container, MiniPlayer.container, YouTubeContent.videoWindow].contains(identifier)
     }
 
     enum Sidebar {
@@ -106,4 +106,9 @@ enum AccessibilityID {
     enum VideoWindow {
         static let container = "videoWindow"
     }
+}
+
+extension AccessibilityID.YouTubeContent {
+    static let videoWindow = "youtubeContent.videoWindow"
+    static let videoWindowFloatOnTop = "youtubeContent.videoWindow.floatOnTop"
 }

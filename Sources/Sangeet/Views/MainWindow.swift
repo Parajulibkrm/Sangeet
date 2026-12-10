@@ -115,9 +115,19 @@ struct MainWindow: View {
     private var mainContent: some View {
         ZStack(alignment: .trailing) {
             NavigationSplitView {
-                Sidebar(model: self.model)
+                if self.isMusic {
+                    Sidebar(model: self.model)
+                } else {
+                    YouTubeSidebar(selection: self.$model.videoRoute) { _ in
+                        self.model.youtube.navigationPath = NavigationPath()
+                    }
+                }
             } detail: {
-                MusicDetail(model: self.model)
+                if self.isMusic {
+                    MusicDetail(model: self.model)
+                } else {
+                    YouTubeContentView(selection: self.model.videoRoute, store: self.model.youtube)
+                }
             }
             .id(ObjectIdentifier(self.model.pages))
             .frame(maxWidth: .infinity, maxHeight: .infinity)

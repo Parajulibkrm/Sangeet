@@ -5,6 +5,8 @@ struct AppServices {
     let auth = AuthService()
     let player = PlayerService()
     let client: any YTMusicClientProtocol
+    let youtubeClient: any YouTubeClientProtocol
+    let youtubePlayer = YouTubePlayerService(webKitManager: .shared)
     let arbiter: PlaybackArbiter
     let accounts: AccountService
     let scrobbling: ScrobblingCoordinator
@@ -19,7 +21,8 @@ struct AppServices {
         let mockClient = UITestConfig.isUITestMode ? MockUITestYTMusicClient() : nil
         self.client = mockClient ?? realClient
         self.accounts = AccountService(ytMusicClient: self.client, authService: self.auth, webKitManager: WebKitManager.shared)
-        self.arbiter = PlaybackArbiter(playerService: self.player)
+        self.youtubeClient = UITestConfig.isUITestMode ? MockUITestYouTubeClient() : Self.youtubeClient(self.auth, self.accounts)
+        self.arbiter = PlaybackArbiter(playerService: self.player, youtubePlayerService: self.youtubePlayer)
         self.syncedLyrics = SyncedLyricsService(providers: [YTMusicSyncedProvider(client: self.client), LRCLibProvider()])
         self.notifications = NotificationService(playerService: self.player)
         let mixParser = MixTracklistParser()
@@ -41,12 +44,14 @@ struct AppServices {
         self.player.setAuthService(self.auth)
         self.player.setNowPlayingTracklistProvider(self.tracklist)
         PlayerService.shared = self.player
+        YouTubePlayerService.shared = self.youtubePlayer
         SongLikeStatusManager.shared.setClient(self.client)
         AppIntentsBridge.shared.configureForLaunch(playerService: self.player, client: self.client, authService: self.auth)
         let accounts = self.accounts
         let auth = self.auth
         NativeMusicPlayer.shared.authBrandIdProvider = { [weak accounts] in accounts?.currentBrandId }
         NativeMusicPlayer.shared.isAuthenticatedProvider = { [weak auth] in auth?.hasPersonalAccount ?? false }
+        self.youtubePlayer.youtubeClient = self.youtubeClient
         for target in [self.auth.setAccountBoundaryHandlers, self.accounts.setAccountBoundaryHandlers] {
             target(
                 { LibraryMutationActions.beginAccountBoundary() },
@@ -63,47 +68,77 @@ struct AppServices {
     }
 
     var routesToVideo: Bool {
-        false
+        self.arbiter.routesMediaKeysToVideo
     }
 
     var isPlaying: Bool {
-        self.player.isPlaying
+        self.routesToVideo ? self.youtubePlayer.isPlaying : self.player.isPlaying
     }
 
     var canPlayPause: Bool {
-        self.player.currentTrack != nil || self.player.pendingPlayVideoId != nil
+        self.routesToVideo || self.player.currentTrack != nil || self.player.pendingPlayVideoId != nil
     }
 
     var canSkip: Bool {
-        self.player.currentEpisode == nil
+        self.routesToVideo || self.player.currentEpisode == nil
     }
 
     func playPause() {
-        Task { await self.player.playPause() }
+        if self.routesToVideo {
+            self.youtubePlayer.playPause()
+        } else {
+            Task { await self.player.playPause() }
+        }
     }
 
     func skip(forward: Bool) {
-        if forward {
-            Task { await self.player.next() }
-        } else {
-            Task { await self.player.previous() }
+        switch (self.routesToVideo, forward) {
+        case (true, true): Task { await self.youtubePlayer.skipForward() }
+        case (true, false): self.youtubePlayer.skipBackward()
+        case (false, true): Task { await self.player.next() }
+        case (false, false): Task { await self.player.previous() }
         }
     }
 
     func changeVolume(by delta: Double) {
-        let volume = min(1, max(0, self.player.volume + delta))
-        Task { await self.player.setVolume(volume) }
+        if !SettingsManager.shared.appExperience.includesMusic || self.routesToVideo {
+            self.youtubePlayer.volume = min(1, max(0, self.youtubePlayer.volume + delta))
+        } else {
+            let volume = min(1, max(0, self.player.volume + delta))
+            Task { await self.player.setVolume(volume) }
+        }
     }
 
     func play(_ content: URLHandler.ParsedContent) {
+        let settings = SettingsManager.shared
         switch content {
-        case let .song(videoId), let .youtubeVideo(videoId):
-            SettingsManager.shared.appSource = .music
+        case let .song(videoId):
+            if settings.appSource == .video {
+                self.youtubePlayer.prepareForSourceSwitch()
+            }
+            self.youtubePlayer.watchRequest = nil
+            settings.appSource = .music
             let intent = self.player.beginMusicPlaybackIntent()
             Task { await self.player.playWithRadio(song: Song.placeholder(videoId: videoId), intent: intent) }
+        case let .youtubeVideo(videoId):
+            settings.appSource = .video
+            self.youtubePlayer.watchRequest = YouTubeVideo(videoId: videoId, title: String(localized: "YouTube video"))
         case .playlist, .album, .artist:
             DiagnosticsLogger.app.info("URL scheme only supports song playback")
         }
+    }
+
+    private static func youtubeClient(_ auth: AuthService, _ accounts: AccountService) -> YouTubeClient {
+        let client = YouTubeClient(authService: auth, webKitManager: .shared, askFeatureEnabled: true)
+        client.brandIdProvider = { [weak accounts] in accounts?.currentBrandId }
+        client.accountCacheIdentityProvider = { [weak accounts] in accounts?.currentAccount?.cacheIdentity }
+        client.askAccountBindingProvider = { [weak accounts] in
+            guard let accounts, let account = accounts.currentAccount, account.isPrimary,
+                  accounts.verifiedAccountId == account.id, let scopeID = accounts.currentAccountScopeID
+            else { return nil }
+            return YouTubeAskAccountBinding(scopeID: scopeID)
+        }
+        return client
     }
 }
 
@@ -113,6 +148,7 @@ extension View {
             .environment(services.auth)
             .environment(WebKitManager.shared)
             .environment(services.player)
+            .environment(services.youtubePlayer)
             .environment(services.accounts)
             .environment(services.scrobbling)
             .environment(services.tracklist)

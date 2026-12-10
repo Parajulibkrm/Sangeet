@@ -16,9 +16,18 @@ let package = Package(
     ],
     dependencies: [],
     targets: [
+        .target(
+            name: "YouTubeAskCore",
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .enableExperimentalFeature("StrictConcurrency"),
+            ]
+        ),
         .executableTarget(
             name: "Sangeet",
-            dependencies: [],
+            dependencies: [
+                "YouTubeAskCore",
+            ],
             exclude: [
                 "Resources/AppIcon.icns",
             ],

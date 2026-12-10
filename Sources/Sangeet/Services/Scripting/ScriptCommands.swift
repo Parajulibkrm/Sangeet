@@ -187,7 +187,16 @@ enum ScriptAction: String, CaseIterable, Sendable {
 
     @MainActor
     private static func videoJSON() -> JSON? {
-        nil
+        guard let service = YouTubePlayerService.shared, let video = service.currentVideo else { return nil }
+        return [
+            "isPlaying": .bool(service.isPlaying),
+            "isAd": .bool(service.isShowingAd),
+            "position": .number(service.progress),
+            "duration": .number(service.duration),
+            "videoId": .string(video.videoId),
+            "title": .string(video.title),
+            "channel": .string(video.channelName ?? ""),
+        ]
     }
 
     @MainActor
