@@ -38,6 +38,7 @@ final class MainWindowModel {
     var videoRoute: YouTubeNavigationItem? = .home
     var sheet: MainWindowSheet?
     var isCommandBarPresented = false
+    var isQuickPalettePresented = false
     var searchFocusTrigger = false
     var reselectGenerations: [NavigationItem: Int] = [:]
     var likedMusicPath = NavigationPath()
@@ -93,8 +94,22 @@ final class MainWindowModel {
     func openMusicSearch(query: String) {
         SettingsManager.shared.appSource = .music
         self.musicRoute = .item(.search)
-        self.pages.search.query = query
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            self.focusSearchSoon()
+            return
+        }
+        self.pages.search.query = trimmed
         self.pages.search.search()
+    }
+
+    func openYouTubeSearch(query: String) {
+        SettingsManager.shared.appSource = .video
+        self.videoRoute = .search
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        self.youtube.search.query = trimmed
+        Task { await self.youtube.search.search() }
     }
 
     func activateSearch() {

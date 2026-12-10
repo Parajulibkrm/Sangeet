@@ -46,8 +46,15 @@ struct MainWindow: View {
                 }
             }
         }
-        .environment(\.navigationSwipeBackSuspended, self.showsCommandBar)
+        .environment(\.navigationSwipeBackSuspended, self.showsCommandBar || self.model.isQuickPalettePresented)
         .overlay { self.commandBarOverlay }
+        .overlay {
+            if self.model.isQuickPalettePresented {
+                QuickCommandPaletteView(model: self.model) {
+                    self.model.isQuickPalettePresented = false
+                }
+            }
+        }
         .overlay(alignment: .top) {
             AccountErrorToast()
                 .padding(.top, 60)

@@ -23,6 +23,9 @@ struct KasetCommands: Commands {
             Button(String(localized: "What's New in Sangeet")) {
                 Task { await self.model.presentWhatsNew(respectingPresentedVersions: false) }
             }
+            Button(String(localized: "Check for Updates…")) {
+                Task { await UpdateCheckService.shared.checkForUpdates(presentAlertIfInteractive: true) }
+            }
         }
         CommandMenu("Playback") {
             self.transport
@@ -98,9 +101,13 @@ struct KasetCommands: Commands {
         Divider()
         Button(String(localized: "Search"), action: self.model.activateSearch)
             .keyboardShortcut("f", modifiers: .command)
+        Button(String(localized: "Quick Command Palette")) {
+            self.model.isQuickPalettePresented.toggle()
+        }
+        .keyboardShortcut("k", modifiers: .command)
         if self.music, MainWindowModel.platformSupportsCommandBar {
-            Button(String(localized: "Command Bar"), action: self.model.presentCommandBar)
-                .keyboardShortcut("k", modifiers: .command)
+            Button(String(localized: "AI Command Bar"), action: self.model.presentCommandBar)
+                .keyboardShortcut("k", modifiers: [.command, .shift])
         }
         if self.settings.appExperience.includesVideo {
             Divider()

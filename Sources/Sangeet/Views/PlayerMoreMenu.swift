@@ -30,6 +30,16 @@ struct PlayerMoreMenu: View {
                 }
             }
             Divider()
+            Button {
+                FloatingLyricsWindowController.shared.toggle(playerService: self.playerService)
+            } label: {
+                Label(
+                    FloatingLyricsWindowController.shared.isVisible
+                        ? String(localized: "Hide Floating Lyrics")
+                        : String(localized: "Floating Lyrics"),
+                    systemImage: "captions.bubble"
+                )
+            }
             Menu(String(localized: "Playback Speed")) {
                 let currentRate = SettingsManager.shared.musicPlaybackRate
                 let speeds: [(rate: Double, label: String)] = [(0.5, "0.5×"), (0.75, "0.75×"), (1.0, "1.0×"), (1.25, "1.25×"), (1.5, "1.5×"), (2.0, "2.0×")]

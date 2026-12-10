@@ -39,6 +39,19 @@ final class SyncedLyricsService {
         } catch {
             DiagnosticsLogger.api.error("Failed to load plain lyrics fallback: \(error.localizedDescription)")
         }
+        if self.request == request, !Task.isCancelled, case .unavailable = self.currentLyrics {
+            let info = LyricsSearchInfo(
+                title: track.title,
+                artist: track.artistsDisplay,
+                album: track.album?.title,
+                duration: track.duration,
+                videoId: track.videoId
+            )
+            let fallback = await LyricsOVHProvider().search(info: info)
+            if self.request == request, !Task.isCancelled, case let .plain(lyrics) = fallback {
+                self.fallbackToPlainLyrics(lyrics, videoId: track.videoId)
+            }
+        }
         if self.request == request {
             self.isLoading = false
         }

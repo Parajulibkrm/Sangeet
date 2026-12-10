@@ -3,6 +3,17 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 
+/// Observable mirror of `NativeYouTubePlayer.isAudioOnlyMode` so SwiftUI
+/// views can react to YouTube audio-only mode without observing the
+/// player itself (which is not `@Observable`).
+@MainActor
+@Observable
+final class YouTubeAudioOnlyState {
+    static let shared = YouTubeAudioOnlyState()
+
+    var isEnabled = false
+}
+
 /// Native `AVPlayer`-backed implementation of `YouTubeWatchPlaybackControlling`.
 ///
 /// Replaces the WebKit watch player: streams are resolved by
@@ -39,6 +50,12 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
     private var activeCaptionLanguageCode: String?
     private var activeAudioTrackID: String?
 
+    private(set) var isAudioOnlyMode: Bool = false
+
+    private var sponsorBlockSegments: [SponsorBlockSegment] = []
+    private var skippedSegmentUUIDs: Set<String> = []
+    private var sponsorBlockTask: Task<Void, Never>?
+
     private var pendingRecoverySeekToken: UUID?
     private var reportedPlaybackStart = false
     private var lastWatchtimeReportAt: Date?
@@ -71,6 +88,7 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
             self.stopReporting(videoId: previous.videoId)
         }
         self.loadTask?.cancel()
+        self.resetSponsorBlockState()
         self.pendingRecoverySeekToken = nil
         self.currentVideoId = videoId
         self.currentStream = nil
@@ -241,8 +259,37 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
 
     func setQualityLevel(_ level: String) {
         self.currentQuality = level
-        self.avPlayer.currentItem?.preferredMaximumResolution =
-            VideoStreamResolver.maxResolution(forQualityLevel: level)
+        if self.isAudioOnlyMode {
+            self.applyAudioOnlyMode(to: self.avPlayer.currentItem)
+        } else {
+            self.avPlayer.currentItem?.preferredMaximumResolution =
+                VideoStreamResolver.maxResolution(forQualityLevel: level)
+        }
+    }
+
+    func setAudioOnlyMode(_ enabled: Bool) {
+        self.isAudioOnlyMode = enabled
+        YouTubeAudioOnlyState.shared.isEnabled = enabled
+        self.applyAudioOnlyMode(to: self.avPlayer.currentItem)
+    }
+
+    private func applyAudioOnlyMode(to item: AVPlayerItem?) {
+        guard let item else { return }
+        if self.isAudioOnlyMode {
+            for track in item.tracks where track.assetTrack?.mediaType == .video {
+                track.isEnabled = false
+            }
+            item.preferredMaximumResolution = CGSize(width: 1, height: 1)
+            item.preferredPeakBitRate = 160_000
+        } else {
+            for track in item.tracks where track.assetTrack?.mediaType == .video {
+                track.isEnabled = true
+            }
+            item.preferredPeakBitRate = 0
+            item.preferredMaximumResolution = VideoStreamResolver.maxResolution(
+                forQualityLevel: self.currentQuality
+            )
+        }
     }
 
     func setAudioTrack(id: String) {
@@ -278,6 +325,7 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
     func tearDown() {
         self.loadTask?.cancel()
         self.loadTask = nil
+        self.resetSponsorBlockState()
         self.isLoadInFlight = false
         self.pendingRecoverySeekToken = nil
 
@@ -329,6 +377,16 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
             self.currentStream = stream
             self.activeAudioTrackID = stream.activeAudioTrackID
             self.loadFailed = false
+
+            if SettingsManager.shared.sponsorBlockEnabled {
+                let categories = SettingsManager.shared.sponsorBlockCategories
+                self.sponsorBlockTask?.cancel()
+                self.sponsorBlockTask = Task { [weak self] in
+                    let segments = await SponsorBlockService.shared.segments(for: videoId, categories: categories)
+                    guard let self, !Task.isCancelled, self.currentVideoId == videoId else { return }
+                    self.sponsorBlockSegments = segments
+                }
+            }
 
             var headers = stream.headers
             if headers["User-Agent"] == nil, headers["user-agent"] == nil, !stream.userAgent.isEmpty {
@@ -401,6 +459,14 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
         item.preferredMaximumResolution = VideoStreamResolver.maxResolution(
             forQualityLevel: self.currentQuality
         )
+        self.applyAudioOnlyMode(to: item)
+    }
+
+    private func resetSponsorBlockState() {
+        self.sponsorBlockTask?.cancel()
+        self.sponsorBlockTask = nil
+        self.sponsorBlockSegments = []
+        self.skippedSegmentUUIDs = []
     }
 
     private func makeAuthProvider() -> @Sendable () async -> StreamAuthContext? {
@@ -680,6 +746,17 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
 
     private func handlePeriodicTick() {
         guard self.currentVideoId != nil else { return }
+
+        if SettingsManager.shared.sponsorBlockEnabled, self.avPlayer.rate > 0, !self.sponsorBlockSegments.isEmpty {
+            let position = self.currentSeconds()
+            if let segment = self.sponsorBlockSegments.first(where: { !self.skippedSegmentUUIDs.contains($0.uuid) && $0.contains(position) }) {
+                self.skippedSegmentUUIDs.insert(segment.uuid)
+                DiagnosticsLogger.player.warning("YouTube SponsorBlock skipped \(segment.category.rawValue) (\(segment.startTime)s → \(segment.endTime)s)")
+                self.seek(to: segment.endTime)
+                return
+            }
+        }
+
         self.reportWatchtimePeriodic()
         self.emitUpdate()
     }
