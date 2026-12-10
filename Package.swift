@@ -3,21 +3,21 @@
 import PackageDescription
 
 let package = Package(
-    name: "Songeet",
+    name: "Sangeet",
     defaultLocalization: "en",
     platforms: [
         .macOS("15.4"),
     ],
     products: [
         .executable(
-            name: "Songeet",
-            targets: ["Songeet"]
+            name: "Sangeet",
+            targets: ["Sangeet"]
         ),
     ],
     dependencies: [],
     targets: [
         .executableTarget(
-            name: "Songeet",
+            name: "Sangeet",
             dependencies: [],
             exclude: [
                 "Resources/AppIcon.icns",
@@ -42,7 +42,7 @@ let package = Package(
                 .process("Resources/uk.lproj"),
                 .process("Resources/zh-Hans.lproj"),
                 .process("Resources/zh-Hant.lproj"),
-                .process("Resources/Songeet.sdef"),
+                .process("Resources/Sangeet.sdef"),
                 .copy("Resources/EJS"),
             ],
             swiftSettings: [
@@ -51,8 +51,8 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "SongeetTests",
-            dependencies: ["Songeet"],
+            name: "SangeetTests",
+            dependencies: ["Sangeet"],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]

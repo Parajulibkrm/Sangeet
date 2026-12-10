@@ -1,10 +1,10 @@
-# Songeet
+# Sangeet
 
 A pure native Swift 6 macOS YouTube Music player that pairs [Kaset](https://github.com/sozercan/kaset)'s native SwiftUI macOS experience with a browser-free InnerTube stream resolution and `AVFoundation` playback engine inspired by [ytm-rs](https://github.com/grapedjuice/ytm-rs).
 
-## Why Songeet?
+## Why Sangeet?
 
-Instead of hosting a persistent hidden `WKWebView` (which spawns `WebContent` / `GPU` subprocesses consuming 300–600+ MB of RAM) or running an external sidecar binary, Songeet runs **100% natively in Swift** using Apple system frameworks:
+Instead of hosting a persistent hidden `WKWebView` (which spawns `WebContent` / `GPU` subprocesses consuming 300–600+ MB of RAM) or running an external sidecar binary, Sangeet runs **100% natively in Swift** using Apple system frameworks:
 
 - **Zero persistent WebKit**: Cookies are persisted in Keychain (`CredentialStore` / `CookieArchive`) and served from an in-memory jar (`NativeCookieStore`) with automatic `Set-Cookie` ingestion and `accounts.youtube.com/RotateCookies` keep-alive. An ephemeral `.nonPersistent()` `LoginWebView` is only instantiated while signing into Google and torn down immediately afterward.
 - **Native InnerTube Stream Resolution (`StreamResolver`)**:
@@ -29,11 +29,11 @@ Instead of hosting a persistent hidden `WKWebView` (which spawns `WebContent` / 
 # Run unit and live integration tests
 swift test
 
-# Build release Songeet.app bundle
+# Build release Sangeet.app bundle
 ./Scripts/build-app.sh release
 
 # Launch the app
-open build/Songeet.app
+open build/Sangeet.app
 ```
 
 ## License
