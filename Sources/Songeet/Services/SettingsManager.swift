@@ -15,6 +15,7 @@ final class SettingsManager {
         case ambientBackdropEnabled, ambientBackdropStyle, popOutVideoOnNavigateAway, autoAdvanceShorts
         case showYouTubeControlsOnVideo, swipeToGoBackEnabled, hiddenPlayerBarControls, hiddenYouTubePlayerBarControls
         case useLegacyMacOS15UI
+        case sponsorBlockEnabled, sponsorBlockCategories
 
         var name: String {
             self == .useLegacyMacOS15UI ? "settings.debug.\(rawValue)" : "settings.\(rawValue)"
@@ -93,6 +94,14 @@ final class SettingsManager {
 
     var hiddenYouTubePlayerBarControls: Set<YouTubePlayerBarControl> {
         didSet { self.save(self.hiddenYouTubePlayerBarControls.map(\.rawValue).sorted(), .hiddenYouTubePlayerBarControls) }
+    }
+
+    var sponsorBlockEnabled: Bool {
+        didSet { self.save(self.sponsorBlockEnabled, .sponsorBlockEnabled) }
+    }
+
+    var sponsorBlockCategories: Set<SponsorBlockCategory> {
+        didSet { self.save(self.sponsorBlockCategories.map(\.rawValue).sorted(), .sponsorBlockCategories) }
     }
 
     private var enabledServices: [String: Bool] {
@@ -212,6 +221,10 @@ final class SettingsManager {
         self.swipeToGoBackEnabled = load.value(.swipeToGoBackEnabled, true)
         self.hiddenPlayerBarControls = load.set(.hiddenPlayerBarControls)
         self.hiddenYouTubePlayerBarControls = load.set(.hiddenYouTubePlayerBarControls)
+        self.sponsorBlockEnabled = load.value(.sponsorBlockEnabled, false)
+        self.sponsorBlockCategories = defaults.object(forKey: Key.sponsorBlockCategories.name) == nil
+            ? SponsorBlockCategory.defaultEnabled
+            : load.set(.sponsorBlockCategories)
         self.enabledServices = load.enabledServices()
         self.useLegacyMacOS15UI = load.debugFlag(.useLegacyMacOS15UI)
         self.applyLocalization(self.contentLanguage.languageCode)

@@ -28,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(self.systemWillSleep), name: NSWorkspace.willSleepNotification, object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(self.systemDidWake), name: NSWorkspace.didWakeNotification, object: nil
+        )
         if SettingsManager.shared.appExperience.includesMusic {
             self.playerService?.session.restore()
         } else {
@@ -159,6 +162,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func systemWillSleep(_: Notification) {
         if self.playerService?.isPlaying == true {
             NativeMusicPlayer.shared.pause()
+        }
+    }
+
+    @objc private func systemDidWake(_: Notification) {
+        guard !UITestConfig.isRunningUnitTests else { return }
+        Task {
+            guard await NativeCookieStore.shared.getSAPISID() != nil else { return }
+            _ = await NativeCookieStore.shared.rotateCookiesIfNeeded(
+                using: URLSession(configuration: APISessionConfiguration.make())
+            )
         }
     }
 

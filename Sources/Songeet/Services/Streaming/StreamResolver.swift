@@ -531,8 +531,45 @@ actor StreamResolver {
             hasVideo: Self.hasVideo(response),
             title: details["title"].string,
             artist: details["author"].string,
-            thumbnailURL: thumbnailURL
+            thumbnailURL: thumbnailURL,
+            bitrateKbps: Self.bitrateKbps(from: format, isHLS: isHLS, source: source),
+            codecLabel: Self.codecLabel(from: format, isHLS: isHLS, source: source)
         )
+    }
+
+    private static func bitrateKbps(from format: JSON?, isHLS _: Bool, source _: StreamSource) -> Int? {
+        if let bps = format?["averageBitrate"].int ?? format?["bitrate"].int, bps > 0 {
+            let kbps = bps / 1000
+            if kbps > 0 { return kbps }
+        }
+        return switch format?["itag"].int {
+        case 141: 256
+        case 140: 128
+        case 139: 48
+        default: nil
+        }
+    }
+
+    private static func codecLabel(from format: JSON?, isHLS: Bool, source: StreamSource) -> String? {
+        if source == .rssFeed { return "Podcast" }
+        if isHLS || source == .visionOSHLS { return "HLS AAC" }
+        guard let format else { return nil }
+        let codec = [format["audioCodec"].string, format["mimeType"].string]
+            .compactMap { $0 }
+            .joined(separator: " ")
+            .lowercased()
+        switch format["itag"].int {
+        case 139:
+            return "HE-AAC"
+        case 140, 141:
+            return "AAC"
+        default:
+            break
+        }
+        if codec.contains("mp4a.40.5") { return "HE-AAC" }
+        if codec.contains("mp4a.40.2") { return "AAC" }
+        if codec.contains("mp4a") { return "AAC" }
+        return nil
     }
 
     private static func trackingURLs(from response: JSON) -> PlaybackTrackingURLs? {

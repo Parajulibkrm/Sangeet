@@ -24,6 +24,7 @@ final class PlayerService {
     var volume = 1.0
     var volumeBeforeMute = 1.0
     var currentTrackHasVideo = false
+    var currentStreamDescription: String?
     var isAirPlayConnected = false
     var playbackStateVideoId: String?
     private(set) var playbackStateObservationSequence = 0

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
-<dictionary title="Kaset Terminology">
+<dictionary title="Songeet Terminology">
 
     <suite name="Standard Suite" code="????" description="Common classes and commands for all applications.">
 
@@ -8,7 +8,7 @@
             <cocoa class="NSQuitCommand"/>
         </command>
 
-        <class name="application" code="capp" description="Kaset's top-level scripting object.">
+        <class name="application" code="capp" description="Songeet's top-level scripting object.">
             <cocoa class="NSApplication"/>
             <responds-to command="quit">
                 <cocoa method="terminate:"/>
@@ -17,7 +17,7 @@
 
     </suite>
 
-    <suite name="Kaset Suite" code="Kast" description="Commands and classes for controlling Kaset.">
+    <suite name="Songeet Suite" code="Kast" description="Commands and classes for controlling Songeet.">
 
         <command name="play" code="Kastplay" description="Start or resume playback.">
             <cocoa class="KasetPlayCommand"/>

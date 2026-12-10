@@ -26,6 +26,24 @@ struct MusicSettingsView: View {
                 Toggle(String(localized: "Loudness Normalization"), isOn: self.$settings.loudnessNormalizationEnabled)
                     .help(String(localized: "Automatically balance volume across tracks to a consistent -14 LUFS target."))
             }
+            Section(String(localized: "SponsorBlock")) {
+                Toggle(String(localized: "Skip Non-Music & Sponsor Segments"), isOn: self.$settings.sponsorBlockEnabled)
+                    .help(String(localized: "Automatically skip non-music, sponsor, intro, and outro segments during playback"))
+                if self.settings.sponsorBlockEnabled {
+                    ForEach(SponsorBlockCategory.allCases) { category in
+                        Toggle(category.displayName, isOn: Binding(
+                            get: { self.settings.sponsorBlockCategories.contains(category) },
+                            set: { enabled in
+                                if enabled {
+                                    self.settings.sponsorBlockCategories.insert(category)
+                                } else {
+                                    self.settings.sponsorBlockCategories.remove(category)
+                                }
+                            }
+                        ))
+                    }
+                }
+            }
             Section(String(localized: "Lyrics")) {
                 Toggle("Enable Synced Lyrics", isOn: self.$settings.syncedLyricsEnabled)
                     .help(String(localized: "Fetch and display real-time synced lyrics when available"))

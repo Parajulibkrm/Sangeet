@@ -7,13 +7,19 @@ import Observation
 final class AuthService {
     typealias State = AuthState
 
-    private(set) var phase: AuthPhase
+    private(set) var phase: AuthPhase {
+        didSet {
+            self.syncSessionMaintenance(from: oldValue.hasPersonalAccount)
+        }
+    }
     private(set) var accountIdentityGeneration: UInt64 = 0
     private(set) var didSignOut = false
     private let statusCheck = SingleFlight<Void>()
     private let signOutFlight = SingleFlight<Bool>()
     private let loginCompletion = SingleFlight<Void>()
     @ObservationIgnored private var guestTransition: Task<Void, Never>?
+    @ObservationIgnored private var cookieRotationTask: Task<Void, Never>?
+    @ObservationIgnored private lazy var rotationSession = URLSession(configuration: APISessionConfiguration.make())
     @ObservationIgnored private var loginRollback: Task<Void, Never>?
     @ObservationIgnored private var boundary: AccountBoundary?
     @ObservationIgnored var signOutPreparation: (@MainActor () async -> Void)?
@@ -156,6 +162,54 @@ final class AuthService {
     func sessionExpired(ifIdentityGenerationMatches generation: UInt64) {
         guard generation == self.accountIdentityGeneration else { return }
         self.sessionExpired()
+    }
+
+    func triggerCookieRotationIfSignedIn() async {
+        guard self.hasPersonalAccount,
+              !UITestConfig.isRunningUnitTests,
+              !UITestConfig.isUITestMode
+        else { return }
+        let identity = self.accountIdentityGeneration
+        let rotated = await NativeCookieStore.shared.rotateCookiesIfNeeded(using: self.rotationSession)
+        if !rotated, self.hasPersonalAccount {
+            self.sessionExpired(ifIdentityGenerationMatches: identity)
+        }
+    }
+
+    private func syncSessionMaintenance(from previousHasPersonalAccount: Bool) {
+        guard self.hasPersonalAccount else {
+            self.cookieRotationTask?.cancel()
+            self.cookieRotationTask = nil
+            return
+        }
+        guard !UITestConfig.isRunningUnitTests, !UITestConfig.isUITestMode else { return }
+        if !previousHasPersonalAccount {
+            Task.detached(priority: .background) {
+                await StreamResolver.shared.warmSignedInSolver()
+            }
+        }
+        guard self.cookieRotationTask == nil else { return }
+        let identity = self.accountIdentityGeneration
+        let session = self.rotationSession
+        self.cookieRotationTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(20 * 60))
+                } catch {
+                    break
+                }
+                guard !Task.isCancelled, self.hasPersonalAccount else { break }
+                let rotated = await NativeCookieStore.shared.rotateCookiesIfNeeded(using: session)
+                guard !Task.isCancelled else { break }
+                if !rotated {
+                    if self.hasPersonalAccount {
+                        self.sessionExpired(ifIdentityGenerationMatches: identity)
+                    }
+                    break
+                }
+            }
+        }
     }
 
     @discardableResult

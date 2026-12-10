@@ -21,6 +21,13 @@ struct PlayerMoreMenu: View {
                     showsGoToAlbum: false,
                     navigate: self.navigate
                 )
+                if let streamQuality = self.playerService.currentStreamDescription {
+                    Divider()
+                    Button {} label: {
+                        Label(streamQuality, systemImage: "waveform")
+                    }
+                    .disabled(true)
+                }
             }
         } label: {
             PlayerControlLabel(symbol: "ellipsis", size: 12)

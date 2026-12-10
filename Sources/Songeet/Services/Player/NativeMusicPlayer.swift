@@ -39,6 +39,10 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     private var stagedNext: StagedItem?
     private var observedCurrentItem: AVPlayerItem?
 
+    private var sponsorBlockSegments: [SponsorBlockSegment] = []
+    private var skippedSegmentUUIDs: Set<String> = []
+    private var sponsorBlockTask: Task<Void, Never>?
+
     private var loadTask: Task<Void, Never>?
     private var injectTask: Task<Void, Never>?
     private var recoveryTask: Task<Void, Never>?
@@ -94,6 +98,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         self.loadTask?.cancel()
         self.recoveryTask?.cancel()
         self.injectTask?.cancel()
+        self.resetSponsorBlockState()
 
         if let previousStream, previousStream.videoId != load.videoId {
             self.reportWatchtime(videoId: previousStream.videoId, at: previousPosition)
@@ -172,6 +177,8 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         self.injectTask = nil
         self.recoveryTask = nil
         self.resetTask = nil
+        self.resetSponsorBlockState()
+        PlayerService.shared?.currentStreamDescription = nil
 
         if let videoId = self.currentStream?.videoId {
             self.stopReporting(videoId: videoId)
@@ -350,6 +357,9 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         self.currentStream = stream
         self.lastResolvedStream = stream
         AudioDSPState.shared.setLoudnessDB(stream.loudnessDB)
+        self.resetSponsorBlockState()
+        PlayerService.shared?.currentStreamDescription = stream.qualityDescription
+        self.startSponsorBlockFetch(for: stream, token: load.token)
         self.retriesUsed = 0
         self.triedSecondHost = false
         self.isRecovering = false
@@ -370,6 +380,29 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             self.reportPlaybackStartIfNeeded()
         }
         self.emitState()
+    }
+
+    private func resetSponsorBlockState() {
+        self.sponsorBlockTask?.cancel()
+        self.sponsorBlockTask = nil
+        self.sponsorBlockSegments = []
+        self.skippedSegmentUUIDs = []
+    }
+
+    private func startSponsorBlockFetch(for stream: ResolvedStream, token: String?) {
+        self.sponsorBlockTask?.cancel()
+        self.sponsorBlockTask = nil
+        guard SettingsManager.shared.sponsorBlockEnabled else { return }
+        let videoId = stream.videoId
+        let categories = SettingsManager.shared.sponsorBlockCategories
+        self.sponsorBlockTask = Task { [weak self] in
+            let segments = await SponsorBlockService.shared.segments(for: videoId, categories: categories)
+            guard let self, !Task.isCancelled,
+                  self.currentLoad?.token == token,
+                  self.currentStream?.videoId == videoId
+            else { return }
+            self.sponsorBlockSegments = segments
+        }
     }
 
     private func performInject(videoId: String, sourceVideoId: String, token: String) async {
@@ -742,6 +775,15 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             self.lastPosition = position
         }
 
+        if SettingsManager.shared.sponsorBlockEnabled, self.avPlayer.rate > 0, !self.sponsorBlockSegments.isEmpty,
+           let segment = self.sponsorBlockSegments.first(where: { !self.skippedSegmentUUIDs.contains($0.uuid) && $0.contains(position) })
+        {
+            self.skippedSegmentUUIDs.insert(segment.uuid)
+            DiagnosticsLogger.player.warning("NativeMusicPlayer: SponsorBlock skipped \(segment.category.rawValue) (\(segment.startTime)s -> \(segment.endTime)s)")
+            self.seek(to: segment.endTime)
+            return
+        }
+
         if !self.isLoadInFlight, !self.isRecovering,
            self.avPlayer.currentItem?.status == .readyToPlay,
            self.avPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate,
@@ -789,6 +831,9 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         self.currentStream = staged.stream
         self.lastResolvedStream = staged.stream
         AudioDSPState.shared.setLoudnessDB(staged.stream.loudnessDB)
+        self.resetSponsorBlockState()
+        PlayerService.shared?.currentStreamDescription = staged.stream.qualityDescription
+        self.startSponsorBlockFetch(for: staged.stream, token: self.currentLoad?.token)
         self.retriesUsed = 0
         self.triedSecondHost = false
         self.reportedPlaybackStart = false
