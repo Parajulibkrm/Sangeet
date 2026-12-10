@@ -4,6 +4,8 @@ struct SearchBar: View {
     @Bindable var viewModel: SearchViewModel
     var isFocused: FocusState<Bool>.Binding
     @State private var selectedSuggestion = -1
+    @State private var isVoiceSearchPresented = false
+    @State private var isSongRecognitionPresented = false
 
     private var suggestions: [SearchSuggestion] {
         Array(self.viewModel.suggestions.prefix(7))
@@ -36,6 +38,18 @@ struct SearchBar: View {
         .onChange(of: self.viewModel.suggestions) { _, _ in
             self.selectedSuggestion = -1
         }
+        .sheet(isPresented: self.$isVoiceSearchPresented) {
+            VoiceSearchSheet(prompt: String(localized: "Speak to search YouTube Music…")) { transcript in
+                self.viewModel.query = transcript
+                self.viewModel.search()
+            }
+        }
+        .sheet(isPresented: self.$isSongRecognitionPresented) {
+            SongRecognitionSheet(client: self.viewModel.client) { query in
+                self.viewModel.query = query
+                self.viewModel.search()
+            }
+        }
     }
 
     private var field: some View {
@@ -65,6 +79,24 @@ struct SearchBar: View {
                 .accessibilityLabel(String(localized: "Clear search"))
                 .accessibilityIdentifier(AccessibilityID.Search.clearButton)
             }
+            Button {
+                self.isVoiceSearchPresented = true
+            } label: {
+                Image(systemName: "mic.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "Search with your voice"))
+            .accessibilityLabel(String(localized: "Search with your voice"))
+            Button {
+                self.isSongRecognitionPresented = true
+            } label: {
+                Image(systemName: "waveform")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "Identify playing song"))
+            .accessibilityLabel(String(localized: "Identify playing song"))
         }
         .padding(10)
         .compatGlass(in: .capsule)

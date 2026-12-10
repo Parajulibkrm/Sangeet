@@ -31,7 +31,9 @@
     <key>NSAppleScriptEnabled</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Sangeet uses the microphone only when you ask to identify a song playing nearby.</string>
+    <string>Sangeet uses the microphone when you use voice search to find music and videos.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Sangeet uses speech recognition to transcribe your voice search queries.</string>
     <key>OSAScriptingDefinition</key>
     <string>Sangeet.sdef</string>
     <key>CFBundleURLTypes</key>

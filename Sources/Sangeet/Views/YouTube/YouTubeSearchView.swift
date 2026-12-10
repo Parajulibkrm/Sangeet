@@ -5,6 +5,7 @@ struct YouTubeSearchView: View {
     @FocusState private var isSearchFieldFocused: Bool
     @State private var showsHistoryFailure = false
     @State private var activation = UUID()
+    @State private var isVoiceSearchPresented = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,6 +53,13 @@ struct YouTubeSearchView: View {
         .animation(.spring(duration: 0.3), value: self.showsHistoryFailure)
         .onChange(of: self.viewModel.searchHistoryFailure) { _, _ in
             self.showsHistoryFailure = true
+        }
+        .sheet(isPresented: self.$isVoiceSearchPresented) {
+            VoiceSearchSheet(prompt: String(localized: "Speak to search YouTube…")) { transcript in
+                self.viewModel.query = transcript
+                self.isSearchFieldFocused = false
+                Task { await self.viewModel.search() }
+            }
         }
     }
 
@@ -129,6 +137,16 @@ struct YouTubeSearchView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Clear search"))
             }
+
+            Button {
+                self.isVoiceSearchPresented = true
+            } label: {
+                Image(systemName: "mic.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "Search with your voice"))
+            .accessibilityLabel(String(localized: "Search with your voice"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
