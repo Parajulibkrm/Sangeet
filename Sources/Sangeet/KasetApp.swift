@@ -126,14 +126,41 @@ struct KasetApp: App {
             DiagnosticsLogger.app.warning("Unrecognized URL format: \(url.absoluteString)")
             return
         }
-        if content == .identifySong {
-            self.showMainWindow()
-            self.model.sheet = .songRecognition
+        if case let .identifySong(autoPlay, sourceParam, showUI) = content {
+            let resolvedSource: SongRecognitionService.CaptureSource? = switch sourceParam {
+            case "mac", "system", "systemaudio": .systemAudio
+            case "mic", "microphone": .microphone
+            default: nil
+            }
+            if showUI {
+                self.showMainWindow()
+                self.model.sheet = .songRecognition
+            } else {
+                SongRecognitionService.shared.startListening(
+                    client: self.services.client,
+                    source: resolvedSource,
+                    autoPlay: autoPlay ? true : nil,
+                    headless: true,
+                    playerService: self.services.player
+                )
+            }
             return
         }
         if content == .voiceSearch {
             self.showMainWindow()
             self.model.sheet = .voiceSearch
+            return
+        }
+        if case let .searchMusic(query) = content {
+            guard self.settings.appExperience.allows(content) else { return }
+            self.showMainWindow()
+            self.model.openMusicSearch(query: query)
+            return
+        }
+        if case let .searchYouTube(query) = content {
+            guard self.settings.appExperience.allows(content) else { return }
+            self.showMainWindow()
+            self.model.openYouTubeSearch(query: query)
             return
         }
         guard self.settings.appExperience.allows(content) else { return }

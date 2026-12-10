@@ -32,6 +32,8 @@
     <string>AccentColor</string>
     <key>NSAppleScriptEnabled</key>
     <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Sangeet captures Mac system audio only when you use Song Recognition in Mac Audio mode to identify music playing on your Mac.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Sangeet uses the microphone when you use voice search to find music and videos.</string>
     <key>NSSpeechRecognitionUsageDescription</key>

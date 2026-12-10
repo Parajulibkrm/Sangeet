@@ -53,9 +53,11 @@ enum AppExperience: String, CaseIterable, Identifiable {
     }
 
     func allows(_ content: URLHandler.ParsedContent) -> Bool {
-        if case .youtubeVideo = content {
+        switch content {
+        case .youtubeVideo, .searchYouTube:
             return self.includesVideo
+        default:
+            return self.includesMusic
         }
-        return self.includesMusic
     }
 }

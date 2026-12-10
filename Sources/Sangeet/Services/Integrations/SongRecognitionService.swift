@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 import ShazamKit
+import UserNotifications
 import os
 
 struct RecognizedTrack: Equatable, Sendable {
@@ -371,8 +372,76 @@ final class SongRecognitionService {
         case error(String)
     }
 
-    private(set) var state: State = .idle
-    private(set) var inputLevel: Float = 0
+    enum CaptureSource: String, CaseIterable, Identifiable, Codable, Sendable {
+        case microphone
+        case systemAudio
+
+        var id: String { self.rawValue }
+
+        var displayName: String {
+            switch self {
+            case .microphone: "Mic"
+            case .systemAudio: "Mac Audio"
+            }
+        }
+
+        var longDisplayName: String {
+            switch self {
+            case .microphone: "Microphone"
+            case .systemAudio: "Mac Audio"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .microphone: "mic.fill"
+            case .systemAudio: "speaker.wave.2.fill"
+            }
+        }
+    }
+
+    enum MatchEngine: String, Equatable, Sendable {
+        case shazamKit = "Shazam"
+        case shazamDiscovery = "Shazam (vDSP)"
+        case audd = "AudD"
+    }
+
+    private(set) var state: State = .idle {
+        didSet {
+            guard oldValue != self.state, self.isHeadlessSession else { return }
+            switch self.state {
+            case .noMatch:
+                self.postHeadlessNotification(
+                    title: "No Song Found",
+                    body: "Sangeet couldn't identify a song from the audio it heard."
+                )
+            case let .error(message):
+                self.postHeadlessNotification(title: "Song Recognition Failed", body: message)
+            default:
+                break
+            }
+        }
+    }
+
+    private(set) var inputLevel: Float = 0 {
+        didSet {
+            var history = self.levelHistory
+            if history.count >= 5 {
+                history.removeFirst(history.count - 4)
+            }
+            while history.count < 4 {
+                history.append(0)
+            }
+            history.append(self.inputLevel)
+            self.levelHistory = history
+        }
+    }
+
+    private(set) var activeSource: CaptureSource = .microphone
+    private(set) var lastMatchEngine: MatchEngine?
+    private(set) var levelHistory: [Float] = [0, 0, 0, 0, 0]
+    private(set) var isPermissionError: Bool = false
+    private(set) var isHeadlessSession: Bool = false
 
     var isActive: Bool {
         switch self.state {
@@ -389,6 +458,9 @@ final class SongRecognitionService {
     @ObservationIgnored private var client: (any YTMusicClientProtocol)?
     @ObservationIgnored private var didAttemptAudDFallback = false
     @ObservationIgnored private var shazamKitUnavailableForSession = false
+    @ObservationIgnored private var systemAudioCapture: SystemAudioCapture?
+    @ObservationIgnored private var shouldAutoPlay = false
+    @ObservationIgnored private var playerService: PlayerService?
 
     /// `embedded.provisionprofile` lives directly inside `Contents/`, not
     /// `Contents/Resources/`. Tier 1 (Apple ShazamKit) is only attempted when
@@ -455,10 +527,29 @@ final class SongRecognitionService {
 
     // MARK: - Public
 
-    func startListening(client: any YTMusicClientProtocol) {
+    func startListening(
+        client: any YTMusicClientProtocol,
+        source: CaptureSource? = nil,
+        autoPlay: Bool? = nil,
+        headless: Bool = false,
+        playerService: PlayerService? = nil
+    ) {
         self.tearDownActivity()
         self.shazamKitUnavailableForSession = false
         self.client = client
+
+        let chosenSource = source ?? SettingsManager.shared.recognitionAudioSource
+        self.activeSource = chosenSource
+        self.isHeadlessSession = headless
+        self.lastMatchEngine = nil
+        self.isPermissionError = false
+        self.shouldAutoPlay = autoPlay ?? SettingsManager.shared.recognitionAutoPlay
+        self.playerService = playerService ?? PlayerService.shared
+
+        if chosenSource == .systemAudio {
+            self.beginSystemAudioListening()
+            return
+        }
 
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
@@ -471,12 +562,15 @@ final class SongRecognitionService {
                 if granted {
                     self.beginListening()
                 } else {
+                    self.isPermissionError = true
                     self.state = .error(Self.microphoneDeniedMessage)
                 }
             }
         case .denied, .restricted:
+            self.isPermissionError = true
             self.state = .error(Self.microphoneDeniedMessage)
         @unknown default:
+            self.isPermissionError = true
             self.state = .error(Self.microphoneDeniedMessage)
         }
     }
@@ -495,6 +589,7 @@ final class SongRecognitionService {
         self.recognitionTask = nil
         self.stopAudioEngine()
         self.inputLevel = 0
+        self.levelHistory = [0, 0, 0, 0, 0]
         self.didAttemptAudDFallback = false
         self.shazamKitUnavailableForSession = false
     }
@@ -505,7 +600,117 @@ final class SongRecognitionService {
             audioEngine.stop()
         }
         self.audioEngine = nil
+        self.systemAudioCapture?.stop()
+        self.systemAudioCapture = nil
         self.inputLevel = 0
+        self.levelHistory = [0, 0, 0, 0, 0]
+    }
+
+    private func postHeadlessNotification(title: String, body: String) {
+        guard self.isHeadlessSession else { return }
+        guard Bundle.main.bundleIdentifier != nil && !UITestConfig.isRunningUnitTests else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = nil
+        let request = UNNotificationRequest(
+            identifier: "song-recognition-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        Task {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+            try? await UNUserNotificationCenter.current().add(request)
+        }
+    }
+
+    private func beginRecognitionLoop() {
+        let startDate = Date()
+        self.recognitionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var nextAttemptIndex = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                let elapsed = Date().timeIntervalSince(startDate)
+
+                if elapsed < Self.listenDuration, case .listening = self.state {
+                    self.state = .listening(elapsedSeconds: elapsed)
+                }
+
+                if nextAttemptIndex < Self.attemptTimes.count,
+                   elapsed >= Self.attemptTimes[nextAttemptIndex]
+                {
+                    let isFinal = nextAttemptIndex == Self.attemptTimes.count - 1
+                    nextAttemptIndex += 1
+                    let finished = await self.processAttempt(isFinal: isFinal, elapsedSeconds: elapsed)
+                    if finished { return }
+                }
+            }
+        }
+    }
+
+    private func beginSystemAudioListening() {
+        if let player = self.playerService, player.isPlaying {
+            Task { await player.pause() }
+        }
+
+        self.captureLock.withLock { $0 = CaptureState() }
+        self.didAttemptAudDFallback = false
+        self.shazamKitUnavailableForSession = false
+
+        let capture = SystemAudioCapture()
+        self.systemAudioCapture = capture
+        self.state = .listening(elapsedSeconds: 0)
+
+        let captureLock = self.captureLock
+        let throttle = RecognitionTapThrottle()
+        let maxCapturedSamples = 16_000 * 13
+        do {
+            try capture.start(onSamples: { [weak self] monoSamples, sampleRate in
+                var level: Float = 0
+                if !monoSamples.isEmpty {
+                    var sum: Float = 0
+                    for sample in monoSamples where sample.isFinite {
+                        sum += sample * sample
+                    }
+                    level = sqrt(sum / Float(monoSamples.count))
+                    level = min(1, level * 2)
+                }
+                captureLock.withLockUnchecked { state in
+                    let downsampled = state.resampler.append(monoSamples: monoSamples, inputSampleRate: sampleRate)
+                    guard !downsampled.isEmpty else { return }
+                    state.samples16k.append(contentsOf: downsampled)
+                    let excess = state.samples16k.count - maxCapturedSamples
+                    if excess > 0 {
+                        state.samples16k.removeFirst(excess)
+                    }
+                }
+                guard throttle.shouldForward() else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, case .listening = self.state else { return }
+                    self.inputLevel = level
+                }
+            })
+        } catch let error as SystemAudioCapture.CaptureError {
+            self.systemAudioCapture = nil
+            switch error {
+            case .permissionDenied:
+                self.isPermissionError = true
+                self.state = .error(error.localizedDescription)
+            case .unsupported:
+                self.state = .error(error.localizedDescription)
+            case .setupFailed:
+                self.state = .error(error.localizedDescription)
+            }
+            return
+        } catch {
+            self.systemAudioCapture = nil
+            self.state = .error(error.localizedDescription)
+            return
+        }
+
+        self.beginRecognitionLoop()
     }
 
     private func beginListening() {
@@ -540,30 +745,7 @@ final class SongRecognitionService {
 
         self.audioEngine = engine
         self.state = .listening(elapsedSeconds: 0)
-
-        let startDate = Date()
-        self.recognitionTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            var nextAttemptIndex = 0
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                let elapsed = Date().timeIntervalSince(startDate)
-
-                if elapsed < Self.listenDuration, case .listening = self.state {
-                    self.state = .listening(elapsedSeconds: elapsed)
-                }
-
-                if nextAttemptIndex < Self.attemptTimes.count,
-                   elapsed >= Self.attemptTimes[nextAttemptIndex]
-                {
-                    let isFinal = nextAttemptIndex == Self.attemptTimes.count - 1
-                    nextAttemptIndex += 1
-                    let finished = await self.processAttempt(isFinal: isFinal, elapsedSeconds: elapsed)
-                    if finished { return }
-                }
-            }
-        }
+        self.beginRecognitionLoop()
     }
 
     /// Whether the AudD cloud fallback should run for this attempt: only on
@@ -595,6 +777,8 @@ final class SongRecognitionService {
             )
             if track == nil {
                 Self.logger.warning("AudD recognition returned no match.")
+            } else {
+                self.lastMatchEngine = .audd
             }
             return track
         } catch {
@@ -664,6 +848,7 @@ final class SongRecognitionService {
                 switch await ShazamKitMatchBridge.match(signature: shazamSignature) {
                 case let .matched(matchedTrack):
                     track = matchedTrack
+                    self.lastMatchEngine = .shazamKit
                 case .unavailable:
                     self.shazamKitUnavailableForSession = true
                 case .noMatch:
@@ -687,6 +872,9 @@ final class SongRecognitionService {
         if let signature, signature.peakCount > 0 {
             do {
                 track = try await ShazamDiscoveryClient.identify(signature: signature)
+                if track != nil {
+                    self.lastMatchEngine = .shazamDiscovery
+                }
             } catch let error as ShazamDiscoveryError {
                 switch error {
                 case let .rateLimited(retryAfterSeconds):
@@ -764,8 +952,20 @@ final class SongRecognitionService {
             }
         }
         guard !Task.isCancelled, case .searchingYouTube = self.state else { return true }
+        if self.isHeadlessSession {
+            SongRecognitionHistory.shared.record(title: track.title, artist: track.artist, song: song)
+        }
         self.state = .matched(recognizedTitle: track.title, recognizedArtist: track.artist, song: song)
-        SongRecognitionHistory.shared.record(title: track.title, artist: track.artist, song: song)
+        if self.shouldAutoPlay, let song, let player = self.playerService {
+            let intent = player.beginMusicPlaybackIntent()
+            Task { await player.playWithRadio(song: song, intent: intent) }
+        }
+        if self.isHeadlessSession {
+            self.postHeadlessNotification(
+                title: self.shouldAutoPlay && song != nil ? "Playing Identified Song" : "Song Identified",
+                body: track.artist.isEmpty ? track.title : "\(track.title) — \(track.artist)"
+            )
+        }
         return true
     }
 

@@ -7,8 +7,10 @@ enum URLHandler {
         case album(id: String)
         case artist(id: String)
         case youtubeVideo(videoId: String)
-        case identifySong
+        case identifySong(autoPlay: Bool, source: String?, showUI: Bool)
         case voiceSearch
+        case searchMusic(query: String)
+        case searchYouTube(query: String)
     }
 
     static func parse(_ url: URL) -> ParsedContent? {
@@ -36,8 +38,16 @@ enum URLHandler {
         case "playlist": return query["list"].map { .playlist(id: $0) }
         case "album": return query["id"].map { .album(id: $0) }
         case "artist": return query["id"].map { .artist(id: $0) }
-        case "identify", "shazam", "listen": return .identifySong
+        case "identify", "shazam", "listen":
+            let autoPlay = ["1", "true", "yes"].contains(query["autoplay"]?.lowercased() ?? "")
+            let showUI = ["1", "true", "yes"].contains(query["ui"]?.lowercased() ?? "")
+            let source = query["source"]?.lowercased()
+            return .identifySong(autoPlay: autoPlay, source: source, showUI: showUI)
+        case "identify-play":
+            return .identifySong(autoPlay: true, source: query["source"]?.lowercased(), showUI: false)
         case "voice-search", "voice": return .voiceSearch
+        case "search", "search-music": return .searchMusic(query: query["q"] ?? "")
+        case "search-youtube", "youtube-search": return .searchYouTube(query: query["q"] ?? "")
         default: return nil
         }
     }
