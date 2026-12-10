@@ -8,8 +8,6 @@ struct YouTubePlayerBarOptionButtons: View {
     @Environment(YouTubePlayerService.self) private var youtubePlayer
 
     @State private var settings = SettingsManager.shared
-    @State private var pipManager = YouTubePiPManager.shared
-    @State private var audioOnlyState = YouTubeAudioOnlyState.shared
 
     var body: some View {
         HStack(spacing: 6) {
@@ -30,10 +28,6 @@ struct YouTubePlayerBarOptionButtons: View {
             }
             if self.isVisible(.videoSettings) {
                 YouTubePlayerBarVideoSettingsMenu()
-            }
-            self.audioOnlyButton
-            if self.pipManager.isSupported {
-                self.nativePictureInPictureButton
             }
             if self.showsFloatOnTop {
                 YouTubePlayerBarFloatOnTopButton()
@@ -104,28 +98,6 @@ struct YouTubePlayerBarOptionButtons: View {
             .disabled(self.youtubePlayer.currentVideo == nil)
     }
 
-    private var audioOnlyButton: some View {
-        let isAudioOnly = self.audioOnlyState.isEnabled
-        return PlayerBarIconButton(
-            action: {
-                HapticService.toggle()
-                NativeYouTubePlayer.shared.setAudioOnlyMode(!isAudioOnly)
-            },
-            isSelected: isAudioOnly,
-            accessibilityID: "youtubeContent.audioOnlyButton",
-            accessibilityLabel: isAudioOnly
-                ? String(localized: "Exit Audio-Only Mode")
-                : String(localized: "Audio-Only Mode")
-        ) {
-            Image(systemName: isAudioOnly ? "headphones.circle.fill" : "headphones")
-                .font(.system(size: 15, weight: .regular))
-                .frame(width: 16, height: 16)
-                .foregroundStyle(isAudioOnly ? PackageResourceLookup.brandAccent : .primary)
-        }
-        .help(isAudioOnly ? String(localized: "Audio-Only Mode (On)") : String(localized: "Audio-Only Mode"))
-        .disabled(self.youtubePlayer.currentVideo == nil)
-    }
-
     private var pictureInPictureButton: some View {
         let isFloating = self.youtubePlayer.surfaceLocation == .floating
         return PlayerBarIconButton(
@@ -133,8 +105,8 @@ struct YouTubePlayerBarOptionButtons: View {
             isSelected: isFloating,
             accessibilityID: AccessibilityID.YouTubeContent.watchPictureInPicture,
             accessibilityLabel: isFloating
-                ? String(localized: "Pop video back into Kaset")
-                : String(localized: "Picture in Picture")
+                ? String(localized: "Pop video back into Sangeet")
+                : String(localized: "Pop Out Video Window")
         ) {
             Image(systemName: isFloating ? "pip.exit" : "pip.enter")
                 .font(.system(size: 15, weight: .regular))
@@ -143,26 +115,6 @@ struct YouTubePlayerBarOptionButtons: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .disabled(self.youtubePlayer.currentVideo == nil || self.youtubePlayer.isWindowFullscreen)
-    }
-
-    private var nativePictureInPictureButton: some View {
-        PlayerBarIconButton(
-            action: {
-                HapticService.toggle()
-                YouTubePiPManager.shared.togglePictureInPicture()
-            },
-            isSelected: self.pipManager.isActive,
-            accessibilityLabel: String(localized: "Picture in Picture")
-        ) {
-            Image(systemName: self.pipManager.isActive ? "pip.exit" : "pip.enter")
-                .font(.system(size: 15, weight: .regular))
-                .frame(width: 13, height: 14)
-                .foregroundStyle(self.pipManager.isActive ? PackageResourceLookup.brandAccent : .primary)
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .help(String(localized: "Picture in Picture"))
-        .accessibilityLabel(String(localized: "Picture in Picture"))
-        .disabled(self.youtubePlayer.currentVideo == nil)
     }
 
     private func togglePictureInPicture() {

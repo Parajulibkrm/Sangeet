@@ -3,13 +3,45 @@ import SwiftUI
 struct YouTubePlayerBarVideoSettingsMenu: View {
     @Environment(YouTubePlayerService.self) private var youtubePlayer
 
+    @State private var audioOnlyState = YouTubeAudioOnlyState.shared
+    @State private var pipManager = YouTubePiPManager.shared
+
     var body: some View {
         let media = self.youtubePlayer.options.media
+        let isAudioOnly = self.audioOnlyState.isEnabled
 
         PlayerBarIconMenu(
             accessibilityID: AccessibilityID.YouTubeContent.qualityButton,
             accessibilityLabel: String(localized: "Video settings")
         ) {
+            Toggle(isOn: Binding(
+                get: { self.audioOnlyState.isEnabled },
+                set: { enabled in
+                    HapticService.toggle()
+                    NativeYouTubePlayer.shared.setAudioOnlyMode(enabled)
+                }
+            )) {
+                Label(String(localized: "Audio-Only Mode"), systemImage: "headphones")
+            }
+
+            if self.pipManager.isSupported {
+                Button {
+                    HapticService.toggle()
+                    YouTubePiPManager.shared.togglePictureInPicture()
+                } label: {
+                    Label(
+                        self.pipManager.isActive
+                            ? String(localized: "Exit System Picture in Picture")
+                            : String(localized: "System Picture in Picture"),
+                        systemImage: self.pipManager.isActive ? "pip.exit" : "pip.enter"
+                    )
+                }
+            }
+
+            if media.audioTracks.count > 1 || !media.qualityLevels.isEmpty {
+                Divider()
+            }
+
             if media.audioTracks.count > 1 {
                 Picker(String(localized: "Audio track"), selection: self.audioTrackSelection) {
                     ForEach(media.audioTracks) { track in
@@ -31,12 +63,12 @@ struct YouTubePlayerBarVideoSettingsMenu: View {
                 .pickerStyle(.inline)
             }
         } icon: {
-            Image(systemName: "gearshape")
+            Image(systemName: isAudioOnly ? "headphones" : "gearshape")
                 .font(.system(size: 16, weight: .regular))
                 .frame(width: 16, height: 16)
-                .foregroundStyle(.primary)
+                .foregroundStyle(isAudioOnly || self.pipManager.isActive ? PackageResourceLookup.brandAccent : .primary)
         }
-        .disabled(media.qualityLevels.isEmpty && media.audioTracks.count < 2)
+        .disabled(self.youtubePlayer.currentVideo == nil)
     }
 
     private var audioTrackSelection: Binding<String> {
