@@ -1,0 +1,258 @@
+import AppKit
+import Foundation
+import MediaPlayer
+import Observation
+
+@MainActor
+final class NowPlayingManager {
+    enum NativeClaimPlaybackState: Equatable {
+        case playing
+        case paused
+
+        var mediaPlayerPlaybackState: MPNowPlayingPlaybackState {
+            self == .playing ? .playing : .paused
+        }
+    }
+
+    enum NowPlayingClaim: Equatable {
+        case handsOff
+        case stateOnly(NativeClaimPlaybackState)
+        case release
+        case claim(title: String, artist: String, playbackState: NativeClaimPlaybackState)
+    }
+
+    enum NativeNowPlayingOwnership: Equatable {
+        case none
+        case stateOnly
+        case claim
+    }
+
+    static let shared = NowPlayingManager()
+    static let defaultSkipInterval: TimeInterval = 15
+
+    private var playerService: PlayerService?
+    private var ownership: NativeNowPlayingOwnership = .none
+    private var playbackObservation = UUID()
+    private var lastArtworkURL: URL?
+    private var cachedArtwork: NSImage?
+    private var artworkTask: Task<Void, Never>?
+    private let settings = SettingsManager.shared
+    private let commands: AsyncStream<(RemoteMusicCommandPayload, Double)>
+    private let ingress: AsyncStream<(RemoteMusicCommandPayload, Double)>.Continuation
+
+    private init() {
+        (self.commands, self.ingress) = AsyncStream.makeStream()
+    }
+
+    static func desiredClaim(state: MusicPlaybackState, hasTrack: Bool) -> NowPlayingClaim {
+        switch state {
+        case .playing: return .stateOnly(.playing)
+        case .buffering, .loading: return .handsOff
+        case .idle, .paused, .ended, .error: return hasTrack ? .stateOnly(.paused) : .release
+        }
+    }
+
+    static func apply(
+        _ claim: NowPlayingClaim,
+        to center: any NowPlayingInfoPublishing,
+        ownership: NativeNowPlayingOwnership
+    ) -> NativeNowPlayingOwnership {
+        switch (claim, ownership) {
+        case (.handsOff, .none), (.release, .none):
+            return .none
+        case (.handsOff, .stateOnly):
+            center.playbackState = .playing
+            return .stateOnly
+        case (.handsOff, .claim):
+            guard center.hasNativeClaim else { return .none }
+            center.playbackState = .playing
+            return .claim
+        case let (.stateOnly(state), _):
+            if center.hasNativeClaim {
+                center.clearNowPlayingInfo()
+            }
+            center.playbackState = state.mediaPlayerPlaybackState
+            return .stateOnly
+        case (.release, .stateOnly):
+            center.playbackState = .stopped
+            return .none
+        case (.release, .claim):
+            guard center.hasNativeClaim else { return .none }
+            center.playbackState = .stopped
+            center.clearNowPlayingInfo()
+            return .none
+        case let (.claim(title, artist, state), _):
+            center.publishNativeClaim(title: title, artist: artist)
+            center.playbackState = state.mediaPlayerPlaybackState
+            return .claim
+        }
+    }
+
+    static func hasTransportTarget(player: PlayerService, routesToYouTubeVideo: Bool = false) -> Bool {
+        routesToYouTubeVideo || !player.hasNoLoadedMusicPlayback || !player.queueEntries.isEmpty
+    }
+
+    func configure(playerService: PlayerService) {
+        guard self.playerService == nil else { return }
+        self.playerService = playerService
+        self.setupRemoteCommands()
+        self.observeSettings()
+        self.observePlayback()
+        Task { [commands] in
+            for await (payload, issuedAt) in commands {
+                Task { await self.handle(payload, issuedAt: issuedAt) }
+            }
+        }
+    }
+
+    func receive(_ payload: RemoteMusicCommandPayload) {
+        self.ingress.yield((payload, Date().timeIntervalSince1970 * 1000))
+    }
+
+    @discardableResult
+    func handleAppIntentCommand(_ payload: RemoteMusicCommandPayload) -> Bool {
+        guard let player = self.playerService, Self.hasTransportTarget(player: player) else { return false }
+        self.receive(payload)
+        return true
+    }
+
+    private var usesSkipStyle: Bool {
+        self.settings.mediaControlStyle == .skipForwardBackward
+    }
+
+    private func updateNowPlaying() {
+        guard let player = self.playerService else { return }
+        let center = MPNowPlayingInfoCenter.default()
+
+        guard let track = player.currentTrack else {
+            if self.ownership != .none {
+                center.playbackState = .stopped
+                center.clearNowPlayingInfo()
+                self.ownership = .none
+            }
+            self.lastArtworkURL = nil
+            self.cachedArtwork = nil
+            self.artworkTask?.cancel()
+            return
+        }
+
+        if track.thumbnailURL != self.lastArtworkURL {
+            self.lastArtworkURL = track.thumbnailURL
+            self.cachedArtwork = nil
+            self.artworkTask?.cancel()
+            if let url = track.thumbnailURL {
+                self.artworkTask = Task { [weak self] in
+                    guard let image = await ImageCache.shared.image(for: url) else { return }
+                    guard !Task.isCancelled, let self, self.lastArtworkURL == url else { return }
+                    self.cachedArtwork = image
+                    self.updateNowPlaying()
+                }
+            }
+        }
+
+        let isPlaying = player.state == .playing
+        let metadata = NativeNowPlayingMetadata(
+            title: track.title,
+            artist: track.artistsDisplay,
+            album: track.album?.title,
+            duration: player.duration > 0 ? player.duration : (track.duration ?? 0),
+            elapsedTime: player.progress,
+            isPlaying: isPlaying,
+            artwork: self.cachedArtwork
+        )
+        center.publishFullMetadata(metadata)
+        self.ownership = .claim
+    }
+
+    private func observePlayback() {
+        let observation = UUID()
+        self.playbackObservation = observation
+        withObservationTracking {
+            _ = self.playerService?.state
+            _ = self.playerService?.currentTrack
+            _ = self.playerService?.duration
+            _ = self.playerService?.progress
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.playbackObservation == observation else { return }
+                self.observePlayback()
+            }
+        }
+        self.updateNowPlaying()
+    }
+
+    private func observeSettings() {
+        withObservationTracking {
+            let useNextPrev = self.settings.mediaControlStyle == .nextPreviousTrack
+            NativeMusicPlayer.shared.setPlaybackAudioQuality(self.settings.playbackAudioQuality)
+            MPRemoteCommandCenter.shared().skipForwardCommand.isEnabled = !useNextPrev
+            MPRemoteCommandCenter.shared().skipBackwardCommand.isEnabled = !useNextPrev
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeSettings() }
+        }
+    }
+
+    private func setupRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        let ingress = self.ingress
+        let send: @Sendable (RemoteMusicCommandPayload) -> MPRemoteCommandHandlerStatus = { payload in
+            ingress.yield((payload, Date().timeIntervalSince1970 * 1000))
+            return .success
+        }
+        let fallbackInterval = Self.defaultSkipInterval
+        let skipInterval: @Sendable (MPRemoteCommandEvent) -> TimeInterval = { ($0 as? MPSkipIntervalCommandEvent)?.interval ?? fallbackInterval }
+        let targets: [(MPRemoteCommand, @Sendable (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus)] = [
+            (center.playCommand, { _ in send(.play) }),
+            (center.pauseCommand, { _ in send(.pause) }),
+            (center.togglePlayPauseCommand, { _ in send(.togglePlayPause) }),
+            (center.nextTrackCommand, { _ in send(.nextPrevious(direction: .forward)) }),
+            (center.previousTrackCommand, { _ in send(.nextPrevious(direction: .backward)) }),
+            (center.skipForwardCommand, { send(.skip(interval: skipInterval($0), direction: .forward)) }),
+            (center.skipBackwardCommand, { send(.skip(interval: skipInterval($0), direction: .backward)) }),
+            (center.changePlaybackPositionCommand, { event in
+                (event as? MPChangePlaybackPositionCommandEvent).map { send(.absoluteSeek(position: $0.positionTime)) } ?? .commandFailed
+            }),
+        ]
+        for (command, handler) in targets {
+            command.removeTarget(nil)
+            command.isEnabled = true
+            command.addTarget(handler: handler)
+        }
+        center.skipForwardCommand.preferredIntervals = [NSNumber(value: Self.defaultSkipInterval)]
+        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: Self.defaultSkipInterval)]
+        center.skipForwardCommand.isEnabled = self.usesSkipStyle
+        center.skipBackwardCommand.isEnabled = self.usesSkipStyle
+    }
+
+    private func handle(_ payload: RemoteMusicCommandPayload, issuedAt: Double) async {
+        guard let player = self.playerService else { return }
+        await Self.handleMusic(payload, issuedAt: issuedAt, player: player, usesSkipStyle: self.usesSkipStyle)
+    }
+
+    static func handleMusic(_ payload: RemoteMusicCommandPayload, issuedAt: Double, player: PlayerService, usesSkipStyle: Bool) async {
+        guard issuedAt >= player.musicPlaybackIntentIssuedAt else { return }
+        player.remoteCommandIssuedAt = issuedAt
+        defer { player.remoteCommandIssuedAt = nil }
+        player.beginMusicPlaybackIntent()
+        switch payload {
+        case .play: player.transport.resume()
+        case .pause: player.transport.pause()
+        case .togglePlayPause: await player.playPause()
+        case let .nextPrevious(direction) where usesSkipStyle: await Self.skip(Self.defaultSkipInterval, direction, player: player)
+        case let .skip(interval, direction) where usesSkipStyle: await Self.skip(interval, direction, player: player)
+        case let .nextPrevious(direction), let .trackNavigation(direction), let .skip(_, direction):
+            if direction == .forward {
+                await player.next()
+            } else {
+                await player.previous()
+            }
+        case let .absoluteSeek(position) where position.isFinite && !player.isShowingAd: await player.seek(to: position)
+        case .absoluteSeek: return
+        }
+    }
+
+    private static func skip(_ interval: TimeInterval, _ direction: RemoteMusicCommandDirection, player: PlayerService) async {
+        guard interval.isFinite, !player.isShowingAd, !player.hasNoLoadedMusicPlayback || !player.queueEntries.isEmpty else { return }
+        await player.seek(to: max(0, player.progress + (direction == .forward ? interval : -interval)))
+    }
+}

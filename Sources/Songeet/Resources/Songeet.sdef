@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Kaset Terminology">
+
+    <suite name="Standard Suite" code="????" description="Common classes and commands for all applications.">
+
+        <command name="quit" code="aevtquit" description="Quit the application.">
+            <cocoa class="NSQuitCommand"/>
+        </command>
+
+        <class name="application" code="capp" description="Kaset's top-level scripting object.">
+            <cocoa class="NSApplication"/>
+            <responds-to command="quit">
+                <cocoa method="terminate:"/>
+            </responds-to>
+        </class>
+
+    </suite>
+
+    <suite name="Kaset Suite" code="Kast" description="Commands and classes for controlling Kaset.">
+
+        <command name="play" code="Kastplay" description="Start or resume playback.">
+            <cocoa class="KasetPlayCommand"/>
+        </command>
+
+        <command name="play video" code="Kastpvid" description="Play a video by its YouTube video ID.">
+            <cocoa class="KasetPlayVideoCommand"/>
+            <direct-parameter type="text" description="The YouTube video ID to play."/>
+        </command>
+
+        <command name="pause" code="Kastpaus" description="Pause playback.">
+            <cocoa class="KasetPauseCommand"/>
+        </command>
+
+        <command name="playpause" code="Kasttogg" description="Toggle play/pause state.">
+            <cocoa class="KasetPlayPauseCommand"/>
+        </command>
+
+        <command name="next track" code="Kastnext" description="Skip to the next track.">
+            <cocoa class="KasetNextTrackCommand"/>
+        </command>
+
+        <command name="previous track" code="Kastprev" description="Go to the previous track.">
+            <cocoa class="KasetPreviousTrackCommand"/>
+        </command>
+
+        <command name="set volume" code="Kastvolu" description="Set the playback volume.">
+            <cocoa class="KasetSetVolumeCommand"/>
+            <direct-parameter type="integer" description="Volume level (0-100)."/>
+        </command>
+
+        <command name="toggle shuffle" code="Kastshuf" description="Toggle shuffle on or off (binary; does not enable Smart Shuffle).">
+            <cocoa class="KasetToggleShuffleCommand"/>
+        </command>
+
+        <command name="cycle repeat" code="Kastrepe" description="Cycle through repeat modes (off, all, one).">
+            <cocoa class="KasetCycleRepeatCommand"/>
+        </command>
+
+        <command name="toggle mute" code="Kastmute" description="Toggle mute state.">
+            <cocoa class="KasetToggleMuteCommand"/>
+        </command>
+
+        <command name="get player info" code="Kastinfo" description="Get current player state as JSON.">
+            <cocoa class="KasetGetPlayerInfoCommand"/>
+            <result type="text" description="JSON string with player state."/>
+        </command>
+
+        <command name="like track" code="Kastlike" description="Like or unlike the current track.">
+            <cocoa class="KasetLikeTrackCommand"/>
+        </command>
+
+        <command name="dislike track" code="Kastdslk" description="Dislike or undislike the current track.">
+            <cocoa class="KasetDislikeTrackCommand"/>
+        </command>
+
+        <command name="get play queue" code="Kastgque" description="Get the current playing queue as JSON.">
+            <cocoa class="KasetGetPlayQueueCommand"/>
+            <result type="text" description="JSON string with the current playing queue."/>
+        </command>
+
+        <command name="play track at index" code="Kastplix" description="Play a specific track from the queue by its index.">
+            <cocoa class="KasetPlayTrackAtIndexCommand"/>
+            <direct-parameter type="integer" description="The 1-based index of the track in the queue to play."/>
+        </command>
+
+        <command name="play videos" code="Kastpvds" description="Replace the queue with videos by their YouTube video IDs and start playback.">
+            <cocoa class="KasetPlayVideosCommand"/>
+            <direct-parameter description="The YouTube video IDs to queue, in order.">
+                <type type="text" list="yes"/>
+            </direct-parameter>
+            <parameter name="starting at" code="Ksta" type="integer" optional="yes" description="The 1-based index of the video to start with (default 1).">
+                <cocoa key="startingAt"/>
+            </parameter>
+        </command>
+
+        <command name="add to queue" code="Kastaddq" description="Add videos by their YouTube video IDs to the queue without interrupting playback.">
+            <cocoa class="KasetAddToQueueCommand"/>
+            <direct-parameter description="The YouTube video IDs to add, in order.">
+                <type type="text" list="yes"/>
+            </direct-parameter>
+            <parameter name="next" code="Knxt" type="boolean" optional="yes" description="Insert after the current track instead of at the end of the queue (default false).">
+                <cocoa key="next"/>
+            </parameter>
+        </command>
+
+        <command name="remove from queue" code="Kastremq" description="Remove every occurrence of a video from the queue by its YouTube video ID, except the one that is playing.">
+            <cocoa class="KasetRemoveFromQueueCommand"/>
+            <direct-parameter type="text" description="The YouTube video ID to remove, or the audioVideoId reported by get play queue."/>
+        </command>
+
+    </suite>
+
+</dictionary>

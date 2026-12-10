@@ -1,0 +1,77 @@
+import SwiftUI
+
+struct PlayerBarVerticalSlider: View {
+    @Binding var value: Double
+
+    var accent = PackageResourceLookup.brandAccent
+    var accessibilityIdentifier: String?
+    let accessibilityLabel: String
+    var onEditingChanged: ((Bool) -> Void)?
+    var onValueChanged: ((_ oldValue: Double, _ newValue: Double) -> Void)?
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isDragging = false
+    @State private var isHovering = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            let height = proxy.size.height
+            let fillHeight = height * CGFloat(min(max(0, self.value), 1))
+            let thumb: CGFloat = self.isDragging ? 14 : (self.isHovering ? 12 : 10)
+
+            ZStack(alignment: .bottom) {
+                Capsule()
+                    .fill((self.colorScheme == .dark ? Color.white : .black).opacity(self.isDragging || self.isHovering ? 0.28 : 0.18))
+                    .frame(width: PlayerBarProgressLane.trackThickness)
+                UnevenRoundedRectangle(bottomLeadingRadius: 999, bottomTrailingRadius: 999)
+                    .fill(self.accent)
+                    .frame(width: PlayerBarProgressLane.trackThickness, height: fillHeight)
+                Circle()
+                    .fill(self.accent)
+                    .frame(width: thumb, height: thumb)
+                    .offset(y: -min(max(0, fillHeight - thumb / 2), max(0, height - thumb)))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: thumb)
+            .padding(8)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        self.setEditing(true)
+                        guard height > 0 else { return }
+                        self.set(dragY: drag.location.y, height: height)
+                    }
+                    .onEnded { _ in self.setEditing(false) }
+            )
+            .padding(-8)
+            .onHover { self.isHovering = $0 }
+        }
+        .frame(width: 28, height: 122)
+        .accessibilityElement(children: .ignore)
+        .playerBarAccessibility(id: self.accessibilityIdentifier, label: self.accessibilityLabel, value: "\(Int(min(max(0, self.value), 1) * 100))%")
+        .accessibilityAdjustableAction { direction in
+            self.setEditing(true)
+            self.set(self.value + (direction == .increment ? 0.05 : -0.05))
+            self.setEditing(false)
+        }
+    }
+
+    private func setEditing(_ editing: Bool) {
+        guard self.isDragging != editing else { return }
+        self.isDragging = editing
+        self.onEditingChanged?(editing)
+    }
+
+    private func set(dragY: CGFloat, height: CGFloat) {
+        self.set(1 - (Double(dragY) - 8) / Double(height))
+    }
+
+    private func set(_ newValue: Double) {
+        let oldValue = self.value
+        let clamped = min(max(0, newValue), 1)
+        guard oldValue != clamped else { return }
+        self.value = clamped
+        self.onValueChanged?(oldValue, clamped)
+    }
+}

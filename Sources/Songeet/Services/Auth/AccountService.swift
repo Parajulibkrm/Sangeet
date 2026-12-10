@@ -1,0 +1,281 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+@dynamicMemberLookup
+final class AccountService {
+    private(set) var isLoading = false
+    private(set) var verifiedAccountId: String?
+    private(set) var verifiedIdentitySequence = 0
+    private(set) var failure: AccountFailure?
+    private var selection: AccountSelection
+    @ObservationIgnored private var switchInFlight: (token: UUID, identity: UInt64)?
+    @ObservationIgnored private let fetchFlight = SingleFlight<Void>()
+    @ObservationIgnored private var pinTask: Task<Void, Never>?
+    @ObservationIgnored private var observedIdentity: UInt64
+    @ObservationIgnored private var boundary: AccountBoundary?
+    private let navigator: SessionNavigator
+    private let ytMusicClient: any YTMusicClientProtocol
+    private let authService: AuthService
+    private let logger = DiagnosticsLogger.auth
+
+    init(
+        ytMusicClient: any YTMusicClientProtocol,
+        authService: AuthService,
+        webKitManager: (any WebKitManagerProtocol)? = nil,
+        favoritesOwnerDefaults: UserDefaults? = nil
+    ) {
+        self.ytMusicClient = ytMusicClient
+        self.authService = authService
+        self.navigator = SessionNavigator(webKitManager: webKitManager)
+        self.observedIdentity = authService.accountIdentityGeneration
+        let isTesting = UITestConfig.isUITestMode || UITestConfig.isRunningUnitTests
+        self.selection = AccountSelection(defaults: favoritesOwnerDefaults ?? (isTesting ? nil : .standard))
+        authService.signOutPreparation = { [weak self] in
+            await self?.prepareForReauthentication()
+        }
+    }
+
+    subscript<Value>(dynamicMember keyPath: KeyPath<AccountSelection, Value>) -> Value {
+        self.selection[keyPath: keyPath]
+    }
+
+    var lastError: (any Error)? {
+        self.failure?.error
+    }
+
+    var lastErrorWasFetch: Bool {
+        self.failure?.isFetch ?? false
+    }
+
+    var errorSequence: UUID? {
+        self.failure?.id
+    }
+
+    func setAccountBoundaryHandlers(
+        willBegin: @escaping @MainActor () -> Void,
+        didEnd: @escaping @MainActor () -> Void,
+        drain: @escaping @MainActor () async -> Void
+    ) {
+        self.boundary = AccountBoundary(willBegin: willBegin, didEnd: didEnd, drain: drain)
+    }
+
+    func clearError() {
+        self.failure = nil
+    }
+
+    func fetchAccounts() async {
+        guard self.authService.hasPersonalAccount, self.switchInFlight?.identity != self.authService.accountIdentityGeneration else { return }
+        self.authenticationIdentityDidChange()
+        await self.fetchFlight.run { await self.loadAccounts() }
+    }
+
+    func switchAccount(to target: UserAccount) async throws {
+        self.authService.cancelPendingGuestModeTransition()
+        let identity = self.authService.accountIdentityGeneration
+        let current = self.currentAccount
+        guard self.authService.state.isLoggedIn, self.selection.loadedIdentity == identity,
+              var account = self.accounts.first(where: { $0.id == target.id })
+        else { throw CancellationError() }
+        if account.id == current?.id {
+            self.pinTask?.cancel()
+            if account.signinURL == nil, self.verifiedAccountId != account.id {
+                account = await self.refreshed(account) ?? account
+            }
+            guard self.navigator.isEnabled, account.signinURL != nil, self.verifiedAccountId != account.id else {
+                await self.authService.exitGuestMode(activeAccountID: account.id)
+                return
+            }
+        }
+        try await self.performSwitch(to: account, from: current, identity: identity)
+    }
+
+    func prepareForReauthentication() async {
+        await self.boundary?.drained()
+        self.authenticationIdentityDidChange()
+        self.pinTask?.cancel()
+        await self.pinTask?.value
+        await self.navigator.cancel()
+    }
+
+    func authenticationIdentityDidChange() {
+        guard self.observedIdentity != self.authService.accountIdentityGeneration else { return }
+        SongLikeStatusManager.shared.invalidateSession()
+        self.reset()
+    }
+
+    func clearAccounts() {
+        self.logger.info("AccountService: Clearing accounts data")
+        AccountSelection.forgetSavedAccount()
+        self.reset()
+    }
+
+    func waitForSessionPin() async {
+        await self.pinTask?.value
+    }
+
+    private func isCurrent(_ identity: UInt64, account: UserAccount? = nil) -> Bool {
+        identity == self.authService.accountIdentityGeneration && self.authService.state.isLoggedIn
+            && (account == nil || (!Task.isCancelled && self.currentAccount?.id == account?.id))
+    }
+
+    private func canApplyFetch(_ identity: UInt64) -> Bool {
+        self.isCurrent(identity) && self.authService.hasPersonalAccount && self.switchInFlight == nil
+    }
+
+    private func reset() {
+        self.observedIdentity = self.authService.accountIdentityGeneration
+        self.fetchFlight.cancel()
+        self.pinTask?.cancel()
+        self.verifiedAccountId = nil
+        self.selection.reset()
+    }
+
+    private func loadAccounts() async {
+        let identity = self.authService.accountIdentityGeneration
+        self.logger.info("AccountService: Fetching accounts list")
+        self.isLoading = true
+        defer { self.isLoading = false }
+        do {
+            let response = try await self.ytMusicClient.fetchAccountsList()
+            guard self.canApplyFetch(identity) else { return }
+            await self.apply(response, identity: identity)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard self.isCurrent(identity) else { return }
+            self.logger.error("AccountService: Failed to fetch accounts: \(error.localizedDescription)")
+            self.failure = AccountFailure(error: error, isFetch: true)
+            self.selection.markFailed()
+        }
+    }
+
+    private func apply(_ response: AccountsListResponse, identity: UInt64) async {
+        guard !response.accounts.isEmpty else {
+            self.logger.warning("AccountService: 0 accounts returned, marking session as expired")
+            self.authService.sessionExpired()
+            return
+        }
+        let sapisid = self.authService.state.sapisid
+        let next = self.selection.preferredAccount(in: response)
+        if self.selection.requiresBoundary(for: response, sapisid: sapisid, next: next) {
+            await self.boundary?.drained()
+            guard self.canApplyFetch(identity) else { return }
+        }
+        self.selection.load(response, identity: identity, sapisid: sapisid)
+        self.selection.select(next, isGuest: self.authService.isGuestModeEnabled, persists: false)
+        self.logger.info("AccountService: Fetched \(response.accounts.count) accounts (brandId=\(next?.brandId ?? "primary"))")
+        if let next, self.verifiedAccountId != next.id, self.navigator.isEnabled {
+            self.pinTask?.cancel()
+            self.pinTask = Task { await self.pinSession(to: next, identity: identity) }
+        }
+    }
+
+    private func pinSession(to account: UserAccount, identity: UInt64) async {
+        guard let signinURL = account.signinURL else {
+            if account.isPrimary {
+                self.markIdentityVerified(nil)
+            } else {
+                await self.fallBackToPrimary(from: account, error: SessionSwitchError.identityNotApplied(expectedBrandId: account.brandId), identity: identity)
+            }
+            return
+        }
+        await self.boundary?.drained()
+        guard self.isCurrent(identity, account: account) else { return }
+        do {
+            try await self.navigator.navigate(to: signinURL, brandId: account.brandId)
+            guard self.isCurrent(identity, account: account) else { return }
+            self.logger.info("AccountService: Restored session identity for \(account.name)")
+            self.markIdentityVerified(account.id)
+        } catch {
+            guard self.isCurrent(identity, account: account) else { return }
+            await self.fallBackToPrimary(from: account, error: error, identity: identity)
+        }
+    }
+
+    private func fallBackToPrimary(from account: UserAccount, error: any Error, identity: UInt64) async {
+        self.logger.error("AccountService: Could not restore session identity: \(error.localizedDescription)")
+        self.failure = AccountFailure(error: error, isFetch: false)
+        guard account.brandId != nil,
+              let fallback = self.accounts.first(where: \.isPrimary) ?? self.accounts.first, fallback.id != account.id
+        else { return }
+        self.boundary?.willBegin()
+        defer { self.boundary?.didEnd() }
+        await self.boundary?.drain()
+        guard self.isCurrent(identity, account: account) else { return }
+        let verified = await self.navigator.attempt(fallback)
+        guard self.isCurrent(identity, account: account) else { return }
+        self.ytMusicClient.resetSessionStateForAccountSwitch()
+        self.selection.select(fallback, isGuest: self.authService.isGuestModeEnabled, persists: true)
+        self.markIdentityVerified(verified ? fallback.id : nil)
+    }
+
+    private func performSwitch(to account: UserAccount, from previous: UserAccount?, identity: UInt64) async throws {
+        let token = UUID()
+        let exitsGuestMode = self.authService.isGuestModeEnabled
+        let isCurrentSwitch = { self.switchInFlight?.token == token && self.isCurrent(identity) }
+        self.logger.info("AccountService: Switching to account: \(account.name)")
+        self.switchInFlight = (token, identity)
+        self.isLoading = true
+        self.boundary?.willBegin()
+        defer {
+            self.boundary?.didEnd()
+            self.isLoading = false
+            if self.switchInFlight?.token == token {
+                self.switchInFlight = nil
+            }
+        }
+        await self.boundary?.drain()
+        guard isCurrentSwitch() else { throw CancellationError() }
+        let interruptedPin = self.pinTask != nil
+        self.pinTask?.cancel()
+        self.pinTask = nil
+        do {
+            if self.navigator.isEnabled, account.signinURL != nil {
+                self.markIdentityVerified(nil)
+            }
+            try await self.navigator.switchIdentity(to: account)
+            guard isCurrentSwitch(), self.accounts.contains(where: { $0.id == account.id }) else { throw CancellationError() }
+            self.ytMusicClient.resetSessionStateForAccountSwitch()
+            self.selection.select(account, isGuest: self.authService.isGuestModeEnabled, persists: true)
+            self.markIdentityVerified(account.id)
+            if exitsGuestMode {
+                await self.authService.exitGuestMode(activeAccountID: account.id)
+            }
+        } catch {
+            guard isCurrentSwitch() else { throw CancellationError() }
+            await self.recoverFailedSwitch(error, previous: previous, navigated: account.signinURL != nil || interruptedPin)
+            guard isCurrentSwitch() else { throw CancellationError() }
+            throw error
+        }
+    }
+
+    private func recoverFailedSwitch(_ error: any Error, previous: UserAccount?, navigated: Bool) async {
+        self.logger.error("AccountService: Failed to switch account: \(error.localizedDescription)")
+        let navigated = navigated && self.navigator.isEnabled
+        var restored = previous
+        if navigated, let previous {
+            let refreshed = await self.refreshed(previous) ?? previous
+            restored = refreshed
+            if await self.navigator.attempt(refreshed) {
+                self.markIdentityVerified(refreshed.id)
+            }
+        }
+        self.selection.select(restored, isGuest: self.authService.isGuestModeEnabled, persists: false)
+        self.failure = AccountFailure(error: error, isFetch: false)
+        if navigated {
+            Task { await self.fetchAccounts() }
+        }
+    }
+
+    private func refreshed(_ account: UserAccount) async -> UserAccount? {
+        let response = try? await self.ytMusicClient.fetchAccountsList(allowGuestMode: self.authService.isGuestModeEnabled)
+        return response?.accounts.first { $0.id == account.id }
+    }
+
+    private func markIdentityVerified(_ accountID: String?) {
+        self.verifiedAccountId = accountID
+        self.verifiedIdentitySequence = Int.random(in: 1 ... .max)
+    }
+}
