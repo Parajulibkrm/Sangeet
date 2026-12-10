@@ -49,6 +49,14 @@ struct MusicSettingsView: View {
                     .help("Share your currently playing track as a Listening status on Discord.")
                 Toggle(String(localized: "Global Media Hotkeys"), isOn: self.$settings.globalHotkeysEnabled)
                     .help("Control playback from any app using ⌃⌥Space, ⌃⌥→, ⌃⌥←, ⌃⌥L, and ⌃⌥M.")
+                HStack {
+                    Text("AudD API Token", comment: "Settings label for optional AudD song recognition token")
+                    Spacer()
+                    SecureField("Optional (uses built-in trial)", text: self.$settings.auddAPIToken)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 210)
+                }
+                .help(String(localized: "Optional token from audd.io for unlimited cloud song recognition fallback when Shazam doesn't match."))
             }
             Section(String(localized: "SponsorBlock")) {
                 Toggle(String(localized: "Skip Non-Music & Sponsor Segments"), isOn: self.$settings.sponsorBlockEnabled)

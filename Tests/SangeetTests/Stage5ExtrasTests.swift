@@ -385,4 +385,97 @@ struct Stage5ExtrasTests {
         let data = Data(#"{"matches":[],"retryms":6000}"#.utf8)
         #expect(ShazamDiscoveryClient.parseDiscoveryResponse(data) == nil)
     }
+
+    // MARK: - AudDRecognitionClient
+
+    private func littleEndianUInt16(_ data: Data, at offset: Int) -> UInt16 {
+        let bytes = [UInt8](data)
+        return UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
+    }
+
+    private func littleEndianInt16(_ data: Data, at offset: Int) -> Int16 {
+        Int16(bitPattern: self.littleEndianUInt16(data, at: offset))
+    }
+
+    @Test
+    func audDEncodePCM16WAVProducesValidRIFFHeaderAndSamples() {
+        let samples: [Float] = [0, 0.5, -0.5, 1, -1, 0.25]
+        let data = AudDRecognitionClient.encodePCM16WAV(samples: samples)
+
+        #expect(data.count == 44 + samples.count * 2)
+        let bytes = [UInt8](data)
+        #expect(String(decoding: bytes[0..<4], as: UTF8.self) == "RIFF")
+        #expect(self.littleEndianUInt32(data, at: 4) == UInt32(36 + samples.count * 2))
+        #expect(String(decoding: bytes[8..<12], as: UTF8.self) == "WAVE")
+        #expect(String(decoding: bytes[12..<16], as: UTF8.self) == "fmt ")
+        #expect(self.littleEndianUInt32(data, at: 16) == 16)
+        #expect(self.littleEndianUInt16(data, at: 20) == 1)
+        #expect(self.littleEndianUInt16(data, at: 22) == 1)
+        #expect(self.littleEndianUInt32(data, at: 24) == 16_000)
+        #expect(self.littleEndianUInt32(data, at: 28) == 32_000)
+        #expect(self.littleEndianUInt16(data, at: 32) == 2)
+        #expect(self.littleEndianUInt16(data, at: 34) == 16)
+        #expect(String(decoding: bytes[36..<40], as: UTF8.self) == "data")
+        #expect(self.littleEndianUInt32(data, at: 40) == UInt32(samples.count * 2))
+
+        #expect(self.littleEndianInt16(data, at: 44) == 0)
+        #expect(self.littleEndianInt16(data, at: 46) == 16_383)
+        #expect(self.littleEndianInt16(data, at: 48) == -16_383)
+        #expect(self.littleEndianInt16(data, at: 50) == 32_767)
+        #expect(self.littleEndianInt16(data, at: 52) == -32_767)
+        #expect(self.littleEndianInt16(data, at: 54) == 8191)
+    }
+
+    @Test
+    func audDNormalizeForRecognitionAmplifiesQuietSignals() {
+        let quiet = AudDRecognitionClient.normalizeForRecognition([0.02, -0.01, 0])
+        #expect(abs(quiet[0] - 0.48) < 0.001)
+        #expect(abs(abs(quiet[1]) - 0.24) < 0.001)
+        #expect(quiet[2] == 0)
+
+        let moderate = AudDRecognitionClient.normalizeForRecognition([0.1, -0.05])
+        #expect(abs(moderate[0] - 0.75) < 0.001)
+        #expect(abs(abs(moderate[1]) - 0.375) < 0.001)
+    }
+
+    @Test
+    func audDNormalizeForRecognitionLeavesSilentSignalsUntouched() {
+        let silent: [Float] = [0.0005, -0.0005, 0]
+        #expect(AudDRecognitionClient.normalizeForRecognition(silent) == silent)
+    }
+
+    @Test
+    func audDNormalizeForRecognitionNeverExceedsUnitRange() {
+        let amplified = AudDRecognitionClient.normalizeForRecognition([0.05, -0.04, 0.03])
+        #expect(amplified.allSatisfy { $0 >= -1 && $0 <= 1 })
+
+        let loud: [Float] = [0.8, -0.9]
+        #expect(AudDRecognitionClient.normalizeForRecognition(loud) == loud)
+    }
+
+    @Test
+    func audDParseResponseReturnsTrackWhenPresent() {
+        let data = Data(#"{"status":"success","result":{"artist":"Sujan Chapagain","title":"Mathi Mathi Pantharai ma"}}"#.utf8)
+        #expect(
+            AudDRecognitionClient.parseResponse(data)
+                == RecognizedTrack(title: "Mathi Mathi Pantharai ma", artist: "Sujan Chapagain")
+        )
+    }
+
+    @Test
+    func audDParseResponseReturnsNilForNullResultAndErrorStatus() {
+        #expect(AudDRecognitionClient.parseResponse(Data(#"{"status":"success","result":null}"#.utf8)) == nil)
+        #expect(AudDRecognitionClient.parseResponse(Data(#"{"status":"error"}"#.utf8)) == nil)
+    }
+
+    @Test
+    func settingsManagerAudDAPITokenDefaultsToEmpty() throws {
+        let suiteName = "Stage5ExtrasTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = SettingsManager(defaults: defaults)
+        #expect(settings.auddAPIToken == "")
+    }
 }

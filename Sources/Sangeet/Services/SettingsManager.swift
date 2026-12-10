@@ -18,6 +18,7 @@ final class SettingsManager {
         case sponsorBlockEnabled, sponsorBlockCategories
         case trackCacheLimitMB
         case discordRPCEnabled, globalHotkeysEnabled, musicPlaybackRate, crossfadeDuration, showAudioSpectrum
+        case auddAPIToken
 
         var name: String {
             self == .useLegacyMacOS15UI ? "settings.debug.\(rawValue)" : "settings.\(rawValue)"
@@ -128,6 +129,10 @@ final class SettingsManager {
 
     var showAudioSpectrum: Bool {
         didSet { self.save(self.showAudioSpectrum, .showAudioSpectrum) }
+    }
+
+    var auddAPIToken: String {
+        didSet { self.save(self.auddAPIToken, .auddAPIToken) }
     }
 
     private var enabledServices: [String: Bool] {
@@ -263,6 +268,7 @@ final class SettingsManager {
         self.musicPlaybackRate = load.value(.musicPlaybackRate, 1.0)
         self.crossfadeDuration = load.value(.crossfadeDuration, 0.0)
         self.showAudioSpectrum = load.value(.showAudioSpectrum, true)
+        self.auddAPIToken = load.value(.auddAPIToken, "")
         self.useLegacyMacOS15UI = load.debugFlag(.useLegacyMacOS15UI)
         self.applyLocalization(self.contentLanguage.languageCode)
     }

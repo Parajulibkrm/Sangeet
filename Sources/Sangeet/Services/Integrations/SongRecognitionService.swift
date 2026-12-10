@@ -104,6 +104,154 @@ enum ShazamDiscoveryClient {
     }
 }
 
+enum AudDRecognitionClient {
+    private static let logger = Logger(subsystem: "com.sertacozercan.Kaset", category: "SongRecognition.AudD")
+
+    nonisolated static func encodePCM16WAV(samples: [Float], sampleRate: UInt32 = 16_000) -> Data {
+        let dataSize = UInt32(samples.count * 2)
+        var data = Data()
+        data.reserveCapacity(44 + samples.count * 2)
+
+        func appendASCII(_ string: String) {
+            data.append(contentsOf: string.utf8)
+        }
+
+        func appendUInt16LE(_ value: UInt16) {
+            data.append(UInt8(value & 0xFF))
+            data.append(UInt8((value >> 8) & 0xFF))
+        }
+
+        func appendUInt32LE(_ value: UInt32) {
+            data.append(UInt8(value & 0xFF))
+            data.append(UInt8((value >> 8) & 0xFF))
+            data.append(UInt8((value >> 16) & 0xFF))
+            data.append(UInt8((value >> 24) & 0xFF))
+        }
+
+        appendASCII("RIFF")
+        appendUInt32LE(36 + dataSize)
+        appendASCII("WAVE")
+        appendASCII("fmt ")
+        appendUInt32LE(16)
+        appendUInt16LE(1)
+        appendUInt16LE(1)
+        appendUInt32LE(sampleRate)
+        appendUInt32LE(sampleRate * 2)
+        appendUInt16LE(2)
+        appendUInt16LE(16)
+        appendASCII("data")
+        appendUInt32LE(dataSize)
+
+        for sample in samples {
+            let int16Sample: Int16 = sample.isFinite
+                ? Int16(clamping: Int(max(-1.0, min(1.0, sample)) * 32767.0))
+                : 0
+            appendUInt16LE(UInt16(bitPattern: int16Sample))
+        }
+
+        return data
+    }
+
+    nonisolated static func normalizeForRecognition(
+        _ samples: [Float],
+        targetPeak: Float = 0.75,
+        maxGain: Float = 24.0
+    ) -> [Float] {
+        var peak: Float = 0
+        for sample in samples where sample.isFinite {
+            peak = max(peak, abs(sample))
+        }
+        guard peak > 0.002, peak < targetPeak else {
+            return samples
+        }
+        let gain = min(targetPeak / peak, maxGain)
+        return samples.map { sample in
+            guard sample.isFinite else { return 0 }
+            return max(-1.0, min(1.0, sample * gain))
+        }
+    }
+
+    nonisolated static func parseResponse(_ data: Data) -> RecognizedTrack? {
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let dictionary = object as? [String: Any],
+              let status = dictionary["status"] as? String,
+              status == "success",
+              let result = dictionary["result"] as? [String: Any],
+              let title = result["title"] as? String
+        else { return nil }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return nil }
+        let artist = result["artist"] as? String ?? ""
+        return RecognizedTrack(title: trimmedTitle, artist: artist)
+    }
+
+    static func identify(samples16k: [Float], apiToken: String, session: URLSession? = nil) async throws -> RecognizedTrack? {
+        let trailingCount = min(samples16k.count, 16_000 * 6)
+        let trailingSamples = Array(samples16k.suffix(trailingCount))
+        let normalizedSamples = Self.normalizeForRecognition(trailingSamples)
+        let wavData = Self.encodePCM16WAV(samples: normalizedSamples)
+
+        let trimmedToken = apiToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveToken = trimmedToken.isEmpty ? "test" : trimmedToken
+
+        let urlSession: URLSession
+        if let session {
+            urlSession = session
+        } else {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.urlCache = nil
+            configuration.timeoutIntervalForRequest = 10
+            configuration.timeoutIntervalForResource = 10
+            urlSession = URLSession(configuration: configuration)
+        }
+
+        guard let url = URL(string: "https://api.audd.io/") else {
+            Self.logger.warning("AudD recognition URL is invalid.")
+            return nil
+        }
+
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var body = Data()
+
+        func appendBodyASCII(_ string: String) {
+            body.append(contentsOf: string.utf8)
+        }
+
+        appendBodyASCII("--\(boundary)\r\n")
+        appendBodyASCII("Content-Disposition: form-data; name=\"api_token\"\r\n\r\n")
+        appendBodyASCII("\(effectiveToken)\r\n")
+        appendBodyASCII("--\(boundary)\r\n")
+        appendBodyASCII("Content-Disposition: form-data; name=\"file\"; filename=\"sample.wav\"\r\n")
+        appendBodyASCII("Content-Type: audio/wav\r\n\r\n")
+        body.append(wavData)
+        appendBodyASCII("\r\n")
+        appendBodyASCII("--\(boundary)--\r\n")
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+
+        let (data, response) = try await urlSession.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            Self.logger.warning("AudD recognition returned an invalid response.")
+            return nil
+        }
+
+        guard httpResponse.statusCode == 200 else {
+            Self.logger.warning("AudD recognition returned HTTP \(httpResponse.statusCode, privacy: .public).")
+            return nil
+        }
+
+        let track = Self.parseResponse(data)
+        if track == nil {
+            Self.logger.warning("AudD recognition returned no match.")
+        }
+        return track
+    }
+}
+
 @MainActor
 @Observable
 final class SongRecognitionService {
@@ -125,6 +273,7 @@ final class SongRecognitionService {
     @ObservationIgnored private var recognitionTask: Task<Void, Never>?
     @ObservationIgnored private var permissionTask: Task<Void, Never>?
     @ObservationIgnored private var client: (any YTMusicClientProtocol)?
+    @ObservationIgnored private var didAttemptAudDFallback = false
 
     /// Audio captured by the tap lives behind a lock so the CoreAudio
     /// callback never touches `@MainActor` state.
@@ -182,6 +331,7 @@ final class SongRecognitionService {
         self.recognitionTask = nil
         self.stopAudioEngine()
         self.inputLevel = 0
+        self.didAttemptAudDFallback = false
     }
 
     private func stopAudioEngine() {
@@ -203,6 +353,7 @@ final class SongRecognitionService {
         }
 
         self.captureLock.withLock { $0 = CaptureState() }
+        self.didAttemptAudDFallback = false
 
         Self.installAudioTap(on: inputNode, format: format, captureLock: self.captureLock) { [weak self] level in
             Task { @MainActor [weak self] in
@@ -249,6 +400,43 @@ final class SongRecognitionService {
         }
     }
 
+    /// Whether the AudD cloud fallback should run for this attempt: only on
+    /// the 8s or 12s (final) attempt, with at least 5s of audio captured,
+    /// and — to respect the built-in trial token quota — only once per
+    /// session unless the user configured a custom token or the 8s attempt
+    /// never ran (e.g. insufficient audio at 8s).
+    private func shouldAttemptAudDFallback(
+        isFinal: Bool,
+        elapsedSeconds: Double,
+        snapshotCount: Int
+    ) -> Bool {
+        guard snapshotCount >= 16_000 * 5 else { return false }
+        guard isFinal || elapsedSeconds >= 7.9 else { return false }
+        if self.didAttemptAudDFallback && isFinal {
+            let token = SettingsManager.shared.auddAPIToken
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { return false }
+        }
+        return true
+    }
+
+    private func attemptAudDFallback(snapshot: [Float]) async -> RecognizedTrack? {
+        self.didAttemptAudDFallback = true
+        do {
+            let track = try await AudDRecognitionClient.identify(
+                samples16k: snapshot,
+                apiToken: SettingsManager.shared.auddAPIToken
+            )
+            if track == nil {
+                Self.logger.warning("AudD recognition returned no match.")
+            }
+            return track
+        } catch {
+            Self.logger.warning("AudD recognition failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
     /// Runs one identification attempt. Returns `true` when listening should
     /// end (match, rate limit, or a final failure); `false` when the loop
     /// should keep listening for the next attempt.
@@ -285,48 +473,70 @@ final class SongRecognitionService {
             self.state = .identifying
         }
 
+        let normalizedSnapshot = AudDRecognitionClient.normalizeForRecognition(snapshot)
         let signature = await Task.detached(priority: .userInitiated) {
-            AcousticSignature.fromSamples(snapshot)
+            AcousticSignature.fromSamples(normalizedSnapshot)
         }.value
         guard !Task.isCancelled else { return true }
 
-        guard signature.peakCount > 0 else {
-            if isFinal {
-                self.state = .noMatch
-                return true
+        let mayAttemptAudD = self.shouldAttemptAudDFallback(
+            isFinal: isFinal,
+            elapsedSeconds: elapsedSeconds,
+            snapshotCount: snapshot.count
+        )
+
+        var track: RecognizedTrack?
+
+        if signature.peakCount > 0 {
+            do {
+                track = try await ShazamDiscoveryClient.identify(signature: signature)
+            } catch let error as ShazamDiscoveryError {
+                switch error {
+                case let .rateLimited(retryAfterSeconds):
+                    if mayAttemptAudD {
+                        track = await self.attemptAudDFallback(snapshot: snapshot)
+                    }
+                    if track == nil {
+                        self.stopAudioEngine()
+                        self.state = .error(
+                            "Song recognition is temporarily busy. Please try again in \(retryAfterSeconds) seconds."
+                        )
+                        return true
+                    }
+                case let .networkError(message):
+                    Self.logger.error("Discovery request failed: \(message, privacy: .public)")
+                    if mayAttemptAudD {
+                        track = await self.attemptAudDFallback(snapshot: snapshot)
+                    }
+                    if track == nil {
+                        if isFinal {
+                            self.state = .error(message)
+                            return true
+                        }
+                        self.state = .listening(elapsedSeconds: elapsedSeconds)
+                        return false
+                    }
+                }
+            } catch {
+                Self.logger.error("Discovery request failed: \(error.localizedDescription, privacy: .public)")
+                if mayAttemptAudD {
+                    track = await self.attemptAudDFallback(snapshot: snapshot)
+                }
+                if track == nil {
+                    if isFinal {
+                        self.state = .error(error.localizedDescription)
+                        return true
+                    }
+                    self.state = .listening(elapsedSeconds: elapsedSeconds)
+                    return false
+                }
             }
-            self.state = .listening(elapsedSeconds: elapsedSeconds)
-            return false
         }
 
-        let track: RecognizedTrack?
-        do {
-            track = try await ShazamDiscoveryClient.identify(signature: signature)
-        } catch let error as ShazamDiscoveryError {
-            switch error {
-            case let .rateLimited(retryAfterSeconds):
-                self.stopAudioEngine()
-                self.state = .error(
-                    "Song recognition is temporarily busy. Please try again in \(retryAfterSeconds) seconds."
-                )
-                return true
-            case let .networkError(message):
-                Self.logger.error("Discovery request failed: \(message, privacy: .public)")
-                if isFinal {
-                    self.state = .error(message)
-                    return true
-                }
-                self.state = .listening(elapsedSeconds: elapsedSeconds)
-                return false
-            }
-        } catch {
-            Self.logger.error("Discovery request failed: \(error.localizedDescription, privacy: .public)")
-            if isFinal {
-                self.state = .error(error.localizedDescription)
-                return true
-            }
-            self.state = .listening(elapsedSeconds: elapsedSeconds)
-            return false
+        guard !Task.isCancelled else { return true }
+
+        if track == nil, mayAttemptAudD {
+            track = await self.attemptAudDFallback(snapshot: snapshot)
         }
 
         guard !Task.isCancelled else { return true }
@@ -346,8 +556,14 @@ final class SongRecognitionService {
 
         var song: Song?
         if let client = self.client {
-            let results = try? await client.search("\(track.title) \(track.artist)", filter: .songs)
-            song = results?.songs.first ?? results?.videos.first
+            let query = "\(track.title) \(track.artist)"
+            let results = try? await client.search(query, filter: .songs)
+            song = results?.songs.first
+            if song == nil {
+                guard !Task.isCancelled else { return true }
+                let allResults = try? await client.search(query, filter: .all)
+                song = allResults?.songs.first ?? allResults?.videos.first
+            }
         }
         guard !Task.isCancelled, case .searchingYouTube = self.state else { return true }
         self.state = .matched(recognizedTitle: track.title, recognizedArtist: track.artist, song: song)
