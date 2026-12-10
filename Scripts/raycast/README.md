@@ -9,7 +9,12 @@ Script Commands that control Sangeet playback over AppleScript.
 - **Play/Pause**, **Next Track**, **Previous Track** — playback control
 - **Like Current Track** — like/unlike the current track
 - **Now Playing** — inline `▶ Title — Artist` (or `Not Playing`)
+- **Identify Song** — start listening to identify a song playing nearby in Sangeet
+- **Voice Search** — open Voice Search in Sangeet to search by speaking
 Sangeet must be installed for the AppleScript commands to work.
 
 Tip: pin Play/Pause and Now Playing as Raycast favourites or
 favourite commands for one-key playback control.
+
+Assign a Raycast Hotkey to **Identify Song** for instant one-key listening:
+open Raycast Settings → Extensions → Sangeet → Identify Song and set a hotkey.

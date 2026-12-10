@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Observation
+import ShazamKit
 import os
 
 struct RecognizedTrack: Equatable, Sendable {
@@ -252,9 +253,113 @@ enum AudDRecognitionClient {
     }
 }
 
+/// One-shot bridge from the `SHSessionDelegate` callback API to async/await.
+///
+/// Deliberately NOT `@MainActor`: ShazamKit may invoke delegate callbacks on
+/// a background queue, and a MainActor-isolated delegate would trip Swift 6
+/// isolation assertions. The continuation is resumed exactly once — the
+/// first of {match, no-match/error, timeout} wins under a lock — so a late
+/// delegate callback after a timeout can never double-resume it.
+private final class ShazamKitMatchBridge: NSObject, SHSessionDelegate, @unchecked Sendable {
+    enum ShazamKitOutcome: Sendable {
+        case matched(RecognizedTrack)
+        case noMatch
+        case unavailable
+    }
+
+    private static let logger = Logger(subsystem: "com.sertacozercan.Kaset", category: "SongRecognition.ShazamKit")
+
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<ShazamKitOutcome, Never>?
+    private var session: SHSession?
+    private var didLogUnavailable = false
+
+    static func match(signature: SHSignature, timeoutSeconds: Double = 6.0) async -> ShazamKitOutcome {
+        let bridge = ShazamKitMatchBridge()
+        return await withCheckedContinuation { continuation in
+            bridge.begin(signature: signature, continuation: continuation, timeoutSeconds: timeoutSeconds)
+        }
+    }
+
+    private func begin(
+        signature: SHSignature,
+        continuation: CheckedContinuation<ShazamKitOutcome, Never>,
+        timeoutSeconds: Double
+    ) {
+        self.lock.lock()
+        self.continuation = continuation
+        let session = SHSession()
+        session.delegate = self
+        self.session = session
+        self.lock.unlock()
+
+        // The timeout task strongly retains the bridge (and therefore the
+        // session) until it fires, so neither can be released mid-match.
+        // After a delegate-driven resume `session`/`continuation` are nilled
+        // out, so the late timeout resume below is a harmless no-op.
+        Task { [self] in
+            let nanoseconds = UInt64(max(0, timeoutSeconds) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            self.resume(with: .noMatch)
+        }
+
+        session.match(signature)
+    }
+
+    /// Resumes the continuation if it is still pending; later calls no-op.
+    private func resume(with outcome: ShazamKitOutcome) {
+        self.lock.lock()
+        let continuation = self.continuation
+        self.continuation = nil
+        self.session = nil
+        self.lock.unlock()
+        continuation?.resume(returning: outcome)
+    }
+
+    // MARK: - SHSessionDelegate (nonisolated; may arrive on any queue)
+
+    func session(_ session: SHSession, didFind match: SHMatch) {
+        for item in match.mediaItems {
+            let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty else { continue }
+            self.resume(with: .matched(RecognizedTrack(title: title, artist: item.artist ?? "")))
+            return
+        }
+        self.resume(with: .noMatch)
+    }
+
+    func session(_ session: SHSession, didNotFindMatchFor signature: SHSignature, error: Error?) {
+        if let error {
+            // SHErrorCodeMatchAttemptFailed (202) is how ShazamKit reports a
+            // catalog access failure — e.g. the ShazamKit entitlement is
+            // missing from the provisioning profile. Log once and let the
+            // caller fall through to the next recognition tier.
+            let nsError = error as NSError
+            if nsError.domain == SHErrorDomain,
+               nsError.code == SHError.Code.matchAttemptFailed.rawValue
+            {
+                self.lock.lock()
+                let shouldLog = !self.didLogUnavailable
+                self.didLogUnavailable = true
+                self.lock.unlock()
+                if shouldLog {
+                    Self.logger.info(
+                        "ShazamKit catalog match failed (code 202); treating ShazamKit as unavailable for this session."
+                    )
+                }
+                self.resume(with: .unavailable)
+                return
+            }
+        }
+        self.resume(with: .noMatch)
+    }
+}
+
 @MainActor
 @Observable
 final class SongRecognitionService {
+    static let shared = SongRecognitionService()
+
     enum State: Equatable {
         case idle
         case requestingPermission
@@ -269,11 +374,69 @@ final class SongRecognitionService {
     private(set) var state: State = .idle
     private(set) var inputLevel: Float = 0
 
+    var isActive: Bool {
+        switch self.state {
+        case .requestingPermission, .listening, .identifying, .searchingYouTube:
+            true
+        case .idle, .matched, .noMatch, .error:
+            false
+        }
+    }
+
     @ObservationIgnored private var audioEngine: AVAudioEngine?
     @ObservationIgnored private var recognitionTask: Task<Void, Never>?
     @ObservationIgnored private var permissionTask: Task<Void, Never>?
     @ObservationIgnored private var client: (any YTMusicClientProtocol)?
     @ObservationIgnored private var didAttemptAudDFallback = false
+    @ObservationIgnored private var shazamKitUnavailableForSession = false
+
+    /// `embedded.provisionprofile` lives directly inside `Contents/`, not
+    /// `Contents/Resources/`. Tier 1 (Apple ShazamKit) is only attempted when
+    /// a profile was embedded at build time — skipping it entirely otherwise
+    /// avoids a guaranteed-unauthorized catalog round-trip.
+    private nonisolated static var hasEmbeddedProvisioningProfile: Bool {
+        FileManager.default.fileExists(
+            atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/embedded.provisionprofile").path
+        )
+    }
+
+    /// Builds an `SHSignature` from peak-normalized 16 kHz mono samples.
+    ///
+    /// A fresh `SHSignatureGenerator` is created inside the caller-provided
+    /// (detached) context from a plain `[Float]` snapshot: `SHSignatureGenerator`
+    /// is not `Sendable`, so it is never stored in the audio capture state or
+    /// touched on the real-time audio thread. ShazamKit explicitly supports
+    /// 16 kHz mono Float32 PCM. Samples are clamped to the last 11 seconds so
+    /// the signature never exceeds the catalog's maximum query duration.
+    nonisolated static func makeShazamKitSignature(fromSamples16k samples: [Float]) -> SHSignature? {
+        guard !samples.isEmpty else { return nil }
+        let clamped = Array(samples.suffix(16_000 * 11))
+        guard !clamped.isEmpty,
+              let format = AVAudioFormat(
+                  commonFormat: .pcmFormatFloat32,
+                  sampleRate: 16_000,
+                  channels: 1,
+                  interleaved: false
+              ),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(clamped.count)),
+              let channel = buffer.floatChannelData?[0]
+        else { return nil }
+
+        buffer.frameLength = AVAudioFrameCount(clamped.count)
+        for index in clamped.indices {
+            channel[index] = clamped[index]
+        }
+
+        let generator = SHSignatureGenerator()
+        do {
+            try generator.append(buffer, at: nil)
+        } catch {
+            return nil
+        }
+        let signature = generator.signature()
+        guard signature.duration > 0 else { return nil }
+        return signature
+    }
 
     /// Audio captured by the tap lives behind a lock so the CoreAudio
     /// callback never touches `@MainActor` state.
@@ -294,6 +457,7 @@ final class SongRecognitionService {
 
     func startListening(client: any YTMusicClientProtocol) {
         self.tearDownActivity()
+        self.shazamKitUnavailableForSession = false
         self.client = client
 
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -332,6 +496,7 @@ final class SongRecognitionService {
         self.stopAudioEngine()
         self.inputLevel = 0
         self.didAttemptAudDFallback = false
+        self.shazamKitUnavailableForSession = false
     }
 
     private func stopAudioEngine() {
@@ -354,6 +519,7 @@ final class SongRecognitionService {
 
         self.captureLock.withLock { $0 = CaptureState() }
         self.didAttemptAudDFallback = false
+        self.shazamKitUnavailableForSession = false
 
         Self.installAudioTap(on: inputNode, format: format, captureLock: self.captureLock) { [weak self] level in
             Task { @MainActor [weak self] in
@@ -474,10 +640,6 @@ final class SongRecognitionService {
         }
 
         let normalizedSnapshot = AudDRecognitionClient.normalizeForRecognition(snapshot)
-        let signature = await Task.detached(priority: .userInitiated) {
-            AcousticSignature.fromSamples(normalizedSnapshot)
-        }.value
-        guard !Task.isCancelled else { return true }
 
         let mayAttemptAudD = self.shouldAttemptAudDFallback(
             isFinal: isFinal,
@@ -487,7 +649,42 @@ final class SongRecognitionService {
 
         var track: RecognizedTrack?
 
-        if signature.peakCount > 0 {
+        // Tier 1 — Apple ShazamKit. Only attempted when a provisioning
+        // profile was embedded at build time (Contents/embedded.provisionprofile)
+        // and ShazamKit has not already proven unavailable this session. The
+        // signature is built from the normalized snapshot in a detached task,
+        // so no non-Sendable SHSignatureGenerator is ever stored or touched
+        // on the audio thread.
+        if !self.shazamKitUnavailableForSession, Self.hasEmbeddedProvisioningProfile {
+            let shazamSignature = await Task.detached(priority: .userInitiated) {
+                Self.makeShazamKitSignature(fromSamples16k: normalizedSnapshot)
+            }.value
+            guard !Task.isCancelled else { return true }
+            if let shazamSignature {
+                switch await ShazamKitMatchBridge.match(signature: shazamSignature) {
+                case let .matched(matchedTrack):
+                    track = matchedTrack
+                case .unavailable:
+                    self.shazamKitUnavailableForSession = true
+                case .noMatch:
+                    break
+                }
+                guard !Task.isCancelled else { return true }
+            }
+        }
+
+        // Tier 2 — pure-Swift vDSP Shazam discovery signature.
+        let signature: AcousticSignature?
+        if track == nil {
+            signature = await Task.detached(priority: .userInitiated) {
+                AcousticSignature.fromSamples(normalizedSnapshot)
+            }.value
+        } else {
+            signature = nil
+        }
+        guard !Task.isCancelled else { return true }
+
+        if let signature, signature.peakCount > 0 {
             do {
                 track = try await ShazamDiscoveryClient.identify(signature: signature)
             } catch let error as ShazamDiscoveryError {
@@ -535,6 +732,7 @@ final class SongRecognitionService {
 
         guard !Task.isCancelled else { return true }
 
+        // Tier 3 — AudD cloud WAV fallback (8s / 12s attempts only).
         if track == nil, mayAttemptAudD {
             track = await self.attemptAudDFallback(snapshot: snapshot)
         }
@@ -567,6 +765,7 @@ final class SongRecognitionService {
         }
         guard !Task.isCancelled, case .searchingYouTube = self.state else { return true }
         self.state = .matched(recognizedTitle: track.title, recognizedArtist: track.artist, song: song)
+        SongRecognitionHistory.shared.record(title: track.title, artist: track.artist, song: song)
         return true
     }
 

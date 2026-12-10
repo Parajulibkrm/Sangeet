@@ -7,6 +7,8 @@ enum URLHandler {
         case album(id: String)
         case artist(id: String)
         case youtubeVideo(videoId: String)
+        case identifySong
+        case voiceSearch
     }
 
     static func parse(_ url: URL) -> ParsedContent? {
@@ -34,6 +36,8 @@ enum URLHandler {
         case "playlist": return query["list"].map { .playlist(id: $0) }
         case "album": return query["id"].map { .album(id: $0) }
         case "artist": return query["id"].map { .artist(id: $0) }
+        case "identify", "shazam", "listen": return .identifySong
+        case "voice-search", "voice": return .voiceSearch
         default: return nil
         }
     }

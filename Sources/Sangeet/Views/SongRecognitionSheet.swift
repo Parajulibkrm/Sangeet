@@ -6,7 +6,7 @@ struct SongRecognitionSheet: View {
 
     @Environment(PlayerService.self) private var playerService
     @Environment(\.dismiss) private var dismiss
-    @State private var service = SongRecognitionService()
+    private var service = SongRecognitionService.shared
 
     var body: some View {
         VStack(spacing: 20) {

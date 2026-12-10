@@ -478,4 +478,108 @@ struct Stage5ExtrasTests {
         let settings = SettingsManager(defaults: defaults)
         #expect(settings.auddAPIToken == "")
     }
+
+    // MARK: - ShazamKit Tier 1 signature
+
+    @Test
+    func shazamKitSignatureFrom16kSamplesProducesValidSignatureAndNilForEmpty() throws {
+        var samples = [Float]()
+        samples.reserveCapacity(16_000 * 3)
+        for index in 0..<(16_000 * 3) {
+            let t = Float(index) / 16_000
+            samples.append(0.5 * sin(2 * Float.pi * 440 * t))
+        }
+
+        let signature = try #require(SongRecognitionService.makeShazamKitSignature(fromSamples16k: samples))
+        #expect(signature.duration > 2.5)
+        #expect(!signature.dataRepresentation.isEmpty)
+        #expect(SongRecognitionService.makeShazamKitSignature(fromSamples16k: []) == nil)
+    }
+
+    // MARK: - SongRecognitionHistory
+
+    private func tempHistoryFileURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("SangeetTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("recognized-songs.json")
+    }
+
+    @Test
+    func songRecognitionHistoryRecordsAndReloadsFromTempFile() throws {
+        let fileURL = self.tempHistoryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let recognizedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let history = SongRecognitionHistory(fileURL: fileURL)
+        history.record(title: "  Glue Song  ", artist: " beabadoobee ", song: .placeholder(videoId: "abc123"), at: recognizedAt)
+
+        #expect(history.entries.count == 1)
+        #expect(history.entries.first?.title == "Glue Song")
+        #expect(history.entries.first?.artist == "beabadoobee")
+        #expect(history.entries.first?.videoId == "abc123")
+        #expect(history.entries.first?.recognizedAt == recognizedAt)
+
+        let reloaded = SongRecognitionHistory(fileURL: fileURL)
+        #expect(reloaded.entries == history.entries)
+    }
+
+    @Test
+    func songRecognitionHistoryDeduplicatesWithinFiveMinutes() {
+        let fileURL = self.tempHistoryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let firstDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let secondDate = firstDate.addingTimeInterval(60)
+        let history = SongRecognitionHistory(fileURL: fileURL)
+        history.record(title: "Glue Song", artist: "beabadoobee", song: .placeholder(videoId: "abc123"), at: firstDate)
+        history.record(title: "glue song", artist: "BEABADOOBEE", song: nil, at: secondDate)
+
+        #expect(history.entries.count == 1)
+        #expect(history.entries.first?.recognizedAt == secondDate)
+        #expect(history.entries.first?.videoId == "abc123")
+    }
+
+    @Test
+    func songRecognitionHistoryRemoveAndClearAll() {
+        let fileURL = self.tempHistoryFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+        let history = SongRecognitionHistory(fileURL: fileURL)
+        history.record(title: "One", artist: "Artist One", song: nil, at: Date(timeIntervalSince1970: 1_700_000_000))
+        history.record(title: "Two", artist: "Artist Two", song: nil, at: Date(timeIntervalSince1970: 1_700_000_600))
+        #expect(history.entries.count == 2)
+
+        if let first = history.entries.first {
+            history.remove(id: first.id)
+        }
+        #expect(history.entries.count == 1)
+        #expect(history.entries.first?.title == "One")
+
+        history.clearAll()
+        #expect(history.entries.isEmpty)
+        #expect(SongRecognitionHistory(fileURL: fileURL).entries.isEmpty)
+    }
+
+    // MARK: - URLHandler identify / voice search
+
+    @Test
+    func urlHandlerParsesIdentifySongDeepLinks() throws {
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://identify"))) == .identifySong)
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://shazam"))) == .identifySong)
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://listen"))) == .identifySong)
+    }
+
+    @Test
+    func urlHandlerParsesVoiceSearchDeepLinks() throws {
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://voice-search"))) == .voiceSearch)
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://voice"))) == .voiceSearch)
+    }
+
+    @Test
+    func settingsManagerShowRecognitionMenuBarDefaultsToTrue() throws {
+        let suiteName = "Stage5ExtrasTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = SettingsManager(defaults: defaults)
+        #expect(settings.showRecognitionMenuBar == true)
+    }
 }

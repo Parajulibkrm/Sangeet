@@ -36,6 +36,14 @@ struct MainWindow: View {
                 LoginSheet()
             case let .whatsNew(whatsNew, requested):
                 WhatsNewView(whatsNew: whatsNew) { self.model.dismissWhatsNew(requested: requested) }
+            case .songRecognition:
+                SongRecognitionSheet(client: self.model.services.client) { query in
+                    self.model.openMusicSearch(query: query)
+                }
+            case .voiceSearch:
+                VoiceSearchSheet(prompt: String(localized: "Speak to search YouTube Music…")) { query in
+                    self.model.openMusicSearch(query: query)
+                }
             }
         }
         .environment(\.navigationSwipeBackSuspended, self.showsCommandBar)

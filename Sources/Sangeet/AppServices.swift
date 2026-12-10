@@ -133,6 +133,8 @@ struct AppServices {
             self.youtubePlayer.watchRequest = YouTubeVideo(videoId: videoId, title: String(localized: "YouTube video"))
         case .playlist, .album, .artist:
             DiagnosticsLogger.app.info("URL scheme only supports song playback")
+        case .identifySong, .voiceSearch:
+            break
         }
     }
 

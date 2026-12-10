@@ -40,6 +40,23 @@ struct KasetApp: App {
         .commands {
             KasetCommands(model: self.model, textInput: self.textInput, showMainWindow: self.showMainWindow, settings: self.settings)
         }
+
+        MenuBarExtra(
+            isInserted: UITestConfig.isRunningUnitTests && !UITestConfig.isUITestMode
+                ? .constant(false)
+                : self.$settings.showRecognitionMenuBar
+        ) {
+            RecognitionMenuBarView(services: self.services, showMainWindow: self.showMainWindow)
+                .inject(self.services)
+        } label: {
+            Label(
+                "Sangeet",
+                systemImage: SongRecognitionService.shared.isActive
+                    ? "waveform.circle.fill"
+                    : "waveform.badge.magnifyingglass"
+            )
+        }
+        .menuBarExtraStyle(.window)
     }
 
     private var mainWindow: some View {
@@ -104,6 +121,16 @@ struct KasetApp: App {
     private func open(_ url: URL) {
         guard let content = URLHandler.parse(url) else {
             DiagnosticsLogger.app.warning("Unrecognized URL format: \(url.absoluteString)")
+            return
+        }
+        if content == .identifySong {
+            self.showMainWindow()
+            self.model.sheet = .songRecognition
+            return
+        }
+        if content == .voiceSearch {
+            self.showMainWindow()
+            self.model.sheet = .voiceSearch
             return
         }
         guard self.settings.appExperience.allows(content) else { return }

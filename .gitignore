@@ -6,3 +6,5 @@ build/
 dist/
 *.xcodeproj
 xcuserdata/
+Signing/*.provisionprofile
+Signing/*.mobileprovision

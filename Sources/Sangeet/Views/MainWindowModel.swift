@@ -8,11 +8,15 @@ enum MusicRoute: Hashable {
 enum MainWindowSheet: Identifiable {
     case login
     case whatsNew(WhatsNew, requested: WhatsNew.Version)
+    case songRecognition
+    case voiceSearch
 
     var id: String {
         switch self {
         case .login: "login"
         case let .whatsNew(whatsNew, requested): "\(requested)::\(whatsNew.version)"
+        case .songRecognition: "songRecognition"
+        case .voiceSearch: "voiceSearch"
         }
     }
 }
@@ -84,6 +88,13 @@ final class MainWindowModel {
         } else {
             self.musicRoute = .item(item)
         }
+    }
+
+    func openMusicSearch(query: String) {
+        SettingsManager.shared.appSource = .music
+        self.musicRoute = .item(.search)
+        self.pages.search.query = query
+        self.pages.search.search()
     }
 
     func activateSearch() {

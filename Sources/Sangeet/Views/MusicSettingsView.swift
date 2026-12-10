@@ -49,6 +49,8 @@ struct MusicSettingsView: View {
                     .help("Share your currently playing track as a Listening status on Discord.")
                 Toggle(String(localized: "Global Media Hotkeys"), isOn: self.$settings.globalHotkeysEnabled)
                     .help("Control playback from any app using ⌃⌥Space, ⌃⌥→, ⌃⌥←, ⌃⌥L, and ⌃⌥M.")
+                Toggle("Song Recognition Menu Bar", isOn: self.$settings.showRecognitionMenuBar)
+                    .help(String(localized: "Show a menu bar icon to identify and collect nearby songs anytime."))
                 HStack {
                     Text("AudD API Token", comment: "Settings label for optional AudD song recognition token")
                     Spacer()
