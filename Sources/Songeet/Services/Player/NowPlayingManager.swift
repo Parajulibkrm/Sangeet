@@ -36,6 +36,12 @@ final class NowPlayingManager {
     private var lastArtworkURL: URL?
     private var cachedArtwork: NSImage?
     private var artworkTask: Task<Void, Never>?
+    private var lastPublishedTrackId: String?
+    private var lastPublishedIsPlaying: Bool?
+    private var lastPublishedDuration: TimeInterval = 0
+    private var lastPublishedProgress: TimeInterval = 0
+    private var lastPublishedAt: Date?
+    private var lastPublishedHadArtwork = false
     private let settings = SettingsManager.shared
     private let commands: AsyncStream<(RemoteMusicCommandPayload, Double)>
     private let ingress: AsyncStream<(RemoteMusicCommandPayload, Double)>.Continuation
@@ -151,17 +157,41 @@ final class NowPlayingManager {
         }
 
         let isPlaying = player.state == .playing
+        let duration = player.duration > 0 ? player.duration : (track.duration ?? 0)
+        let progress = player.progress
+        let hasArtwork = self.cachedArtwork != nil
+        let now = Date()
+
+        let trackChanged = self.lastPublishedTrackId != track.videoId
+        let stateChanged = self.lastPublishedIsPlaying != isPlaying
+        let durationChanged = abs(self.lastPublishedDuration - duration) > 0.5
+        let artworkChanged = self.lastPublishedHadArtwork != hasArtwork
+        let expectedProgress: TimeInterval = if let lastAt = self.lastPublishedAt, self.lastPublishedIsPlaying == true {
+            self.lastPublishedProgress + now.timeIntervalSince(lastAt)
+        } else {
+            self.lastPublishedProgress
+        }
+        let seeked = abs(progress - expectedProgress) > 1.5
+
+        guard trackChanged || stateChanged || durationChanged || artworkChanged || seeked else { return }
+
         let metadata = NativeNowPlayingMetadata(
             title: track.title,
             artist: track.artistsDisplay,
             album: track.album?.title,
-            duration: player.duration > 0 ? player.duration : (track.duration ?? 0),
-            elapsedTime: player.progress,
+            duration: duration,
+            elapsedTime: progress,
             isPlaying: isPlaying,
             artwork: self.cachedArtwork
         )
         center.publishFullMetadata(metadata)
         self.ownership = .claim
+        self.lastPublishedTrackId = track.videoId
+        self.lastPublishedIsPlaying = isPlaying
+        self.lastPublishedDuration = duration
+        self.lastPublishedProgress = progress
+        self.lastPublishedAt = now
+        self.lastPublishedHadArtwork = hasArtwork
     }
 
     private func observePlayback() {

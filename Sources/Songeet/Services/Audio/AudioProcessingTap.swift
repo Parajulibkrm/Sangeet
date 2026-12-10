@@ -150,6 +150,7 @@ enum AudioProcessingTapFactory {
         var framesOut: CMItemCount = 0
         let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferList, &sourceFlags, nil, &framesOut)
         flagsOut.pointee = sourceFlags
+        numberFramesOut.pointee = framesOut
         guard status == noErr, framesOut > 0 else { return }
 
         let context = Self.context(for: tap)
