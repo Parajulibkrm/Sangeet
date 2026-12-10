@@ -20,3 +20,25 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------------------------------------------------------------------------
+Third-Party Notices
+------------------------------------------------------------------------
+
+* Kaset — Copyright (c) 2025 sozercan, MIT License.
+  https://github.com/sozercan/kaset
+  Sangeet's native SwiftUI macOS UI and app foundation are derived from
+  Kaset. The full MIT terms above apply to that derived code, and the
+  original copyright notice above is preserved.
+
+* yt-dlp EJS challenge solver — Unlicense.
+  https://github.com/yt-dlp/ejs
+  The bundled JavaScript n/signature challenge solver under
+  Sources/Sangeet/Resources/EJS/ is derived from yt-dlp/ejs and is
+  released under the Unlicense (public-domain dedication).
+
+* Inspiration / reference only (no code copied into this repository):
+  - ytm-rs by grapedjuice (GPL-3.0, https://github.com/grapedjuice/ytm-rs)
+  - SongRec by marin-m (GPL-3.0, https://github.com/marin-m/SongRec)
+  These projects are credited in README.md for design and format
+  inspiration. They are not vendored or redistributed as part of Sangeet.

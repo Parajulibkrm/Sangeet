@@ -8,6 +8,7 @@ struct GeneralSettingsView: View {
     @State private var localTrackCacheSize = String(localized: "Calculating...")
     @State private var isClearing = false
     @State private var signOutFailurePresented = false
+    @State private var updateService = UpdateCheckService.shared
 
     var updaterService: UpdaterService
 
@@ -116,9 +117,47 @@ struct GeneralSettingsView: View {
     private var aboutSection: some View {
         Section(String(localized: "About")) {
             LabeledContent(String(localized: "Version"), value: Self.appVersion)
+            Self.row(String(localized: "Check for Updates"), self.updateStatusDetail) {
+                self.updateStatusControl
+            }
             Text(String(localized: "Native macOS YouTube Music player (UI derived from Kaset, stream engine inspired by ytm-rs)"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private var updateStatusDetail: String {
+        switch self.updateService.status {
+        case .idle:
+            return ""
+        case .checking:
+            return String(localized: "Checking…")
+        case .upToDate:
+            return String(localized: "Up to date")
+        case .updateAvailable(let info):
+            return String(localized: "Update available: v\(info.version)")
+        case .error(let message):
+            return message
+        }
+    }
+
+    @ViewBuilder private var updateStatusControl: some View {
+        switch self.updateService.status {
+        case .checking:
+            ProgressView()
+                .controlSize(.small)
+        case .updateAvailable(let info):
+            Button(String(localized: "Download")) {
+                self.updateService.openDownload(for: info)
+            }
+        case .upToDate:
+            Button(String(localized: "Check Again")) {
+                Task { await self.updateService.checkForUpdates() }
+            }
+        case .idle, .error:
+            Button(String(localized: "Check for Updates")) {
+                Task { await self.updateService.checkForUpdates() }
+            }
         }
     }
 

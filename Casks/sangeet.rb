@@ -5,7 +5,7 @@
 # GitHub release asset) when publishing releases, and fill in `sha256`
 # with the checksum printed by Scripts/build-dmg.sh.
 cask "sangeet" do
-  version "0.4.4"
+  version "0.5.0"
   sha256 :no_check
 
   name "Sangeet"

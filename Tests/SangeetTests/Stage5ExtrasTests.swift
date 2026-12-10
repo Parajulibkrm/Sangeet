@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 import Testing
 
@@ -561,15 +562,112 @@ struct Stage5ExtrasTests {
 
     @Test
     func urlHandlerParsesIdentifySongDeepLinks() throws {
-        #expect(URLHandler.parse(try #require(URL(string: "sangeet://identify"))) == .identifySong)
-        #expect(URLHandler.parse(try #require(URL(string: "sangeet://shazam"))) == .identifySong)
-        #expect(URLHandler.parse(try #require(URL(string: "sangeet://listen"))) == .identifySong)
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://identify"))) == .identifySong(autoPlay: false, source: nil, showUI: false))
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://shazam"))) == .identifySong(autoPlay: false, source: nil, showUI: false))
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://listen"))) == .identifySong(autoPlay: false, source: nil, showUI: false))
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://identify?autoplay=1&source=mac"))) == .identifySong(autoPlay: true, source: "mac", showUI: false))
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://identify-play?source=mic"))) == .identifySong(autoPlay: true, source: "mic", showUI: false))
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://identify?ui=1"))) == .identifySong(autoPlay: false, source: nil, showUI: true))
+    }
+
+    @Test
+    func audioOutputMonitorPausesOnlyOnHeadphoneDisconnect() {
+        let bt = UInt32(kAudioDeviceTransportTypeBluetooth)
+        let builtIn = UInt32(kAudioDeviceTransportTypeBuiltIn)
+        let usb = UInt32(kAudioDeviceTransportTypeUSB)
+        // BT / USB -> built-in speakers: pause!
+        #expect(AudioOutputMonitor.shouldPauseOnRouteChange(previousTransport: bt, previousWasWiredHeadphones: false, newTransport: builtIn, newIsWiredHeadphones: false))
+        #expect(AudioOutputMonitor.shouldPauseOnRouteChange(previousTransport: usb, previousWasWiredHeadphones: false, newTransport: builtIn, newIsWiredHeadphones: false))
+        // Wired headphones unplugged -> built-in speakers: pause!
+        #expect(AudioOutputMonitor.shouldPauseOnRouteChange(previousTransport: builtIn, previousWasWiredHeadphones: true, newTransport: builtIn, newIsWiredHeadphones: false))
+        // Plugging headphones IN or switching BT -> USB: do NOT pause!
+        #expect(!AudioOutputMonitor.shouldPauseOnRouteChange(previousTransport: builtIn, previousWasWiredHeadphones: false, newTransport: bt, newIsWiredHeadphones: false))
+        #expect(!AudioOutputMonitor.shouldPauseOnRouteChange(previousTransport: bt, previousWasWiredHeadphones: false, newTransport: usb, newIsWiredHeadphones: false))
+    }
+
+    @Test
+    func discordRPCPrefsHideDetailsAndCustomNameWork() throws {
+        var prefs = DiscordRPCPrefs.default
+        prefs.hideDetails = true
+        prefs.appName = "My Music"
+        let hiddenData = DiscordIPCFraming.activityPayload(
+            title: "Secret Song",
+            artist: "Secret Artist",
+            album: "Secret Album",
+            artworkURL: URL(string: "https://example.com/art.jpg"),
+            videoId: "abc123",
+            elapsedSeconds: 30,
+            durationSeconds: 180,
+            isPlaying: true,
+            pid: 42,
+            prefs: prefs
+        )
+        let json = try #require(JSONSerialization.jsonObject(with: hiddenData) as? [String: Any])
+        let args = try #require(json["args"] as? [String: Any])
+        let activity = try #require(args["activity"] as? [String: Any])
+        #expect(activity["name"] as? String == "My Music")
+        #expect(activity["details"] == nil)
+        #expect(activity["assets"] == nil)
+        #expect(activity["buttons"] == nil)
     }
 
     @Test
     func urlHandlerParsesVoiceSearchDeepLinks() throws {
         #expect(URLHandler.parse(try #require(URL(string: "sangeet://voice-search"))) == .voiceSearch)
         #expect(URLHandler.parse(try #require(URL(string: "sangeet://voice"))) == .voiceSearch)
+    }
+
+    @Test
+    func urlHandlerParsesSearchDeepLinks() throws {
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://search?q=lofi%20beats"))) == .searchMusic(query: "lofi beats"))
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://search"))) == .searchMusic(query: ""))
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://search-youtube?q=swift%206"))) == .searchYouTube(query: "swift 6"))
+        #expect(URLHandler.parse(try #require(URL(string: "sangeet://search-youtube"))) == .searchYouTube(query: ""))
+    }
+
+    // MARK: - UpdateCheckService
+
+    @Test
+    func updateCheckIsVersionNewerThanComparesNumericComponents() {
+        #expect(UpdateCheckService.isVersion("0.6.0", newerThan: "0.5.0"))
+        #expect(UpdateCheckService.isVersion("v1.0.0", newerThan: "0.9.9"))
+        #expect(UpdateCheckService.isVersion("0.5.1", newerThan: "0.5.0"))
+        #expect(UpdateCheckService.isVersion("0.10.0", newerThan: "0.9.0"))
+    }
+
+    @Test
+    func updateCheckIsVersionNewerThanRejectsEqualAndOlderVersions() {
+        #expect(!UpdateCheckService.isVersion("0.5.0", newerThan: "0.5.0"))
+        #expect(!UpdateCheckService.isVersion("0.4.9", newerThan: "0.5.0"))
+    }
+
+    @Test
+    func updateCheckParseReleaseParsesLatestReleaseJSON() throws {
+        let json = """
+        {
+          "tag_name": "v0.6.0",
+          "name": "Sangeet 0.6.0",
+          "body": "New features and fixes.",
+          "html_url": "https://github.com/bikramparajuli/sangeet/releases/tag/v0.6.0",
+          "assets": [
+            {
+              "name": "Sangeet.zip",
+              "browser_download_url": "https://github.com/bikramparajuli/sangeet/releases/download/v0.6.0/Sangeet.zip"
+            },
+            {
+              "name": "Sangeet.dmg",
+              "browser_download_url": "https://github.com/bikramparajuli/sangeet/releases/download/v0.6.0/Sangeet.dmg"
+            }
+          ]
+        }
+        """
+        let info = try #require(UpdateCheckService.parseRelease(Data(json.utf8)))
+        #expect(info.version == "0.6.0")
+        #expect(info.tagName == "v0.6.0")
+        #expect(info.title == "Sangeet 0.6.0")
+        #expect(info.notes == "New features and fixes.")
+        #expect(info.releasePageURL.absoluteString == "https://github.com/bikramparajuli/sangeet/releases/tag/v0.6.0")
+        #expect(info.dmgDownloadURL?.absoluteString == "https://github.com/bikramparajuli/sangeet/releases/download/v0.6.0/Sangeet.dmg")
     }
 
     @Test
