@@ -68,6 +68,17 @@ struct AppServices {
         if !UITestConfig.isRunningUnitTests && !UITestConfig.isUITestMode {
             self.discordRPC.start()
             self.globalHotkeys.start()
+            let player = self.player
+            let youtubePlayer = self.youtubePlayer
+            AudioOutputMonitor.shared.start { [player, youtubePlayer] in
+                guard SettingsManager.shared.autoPauseOnHeadphoneDisconnect else { return }
+                if player.isPlaying {
+                    Task { await player.pause() }
+                }
+                if youtubePlayer.isPlaying {
+                    youtubePlayer.pause()
+                }
+            }
         }
         let trackCacheLimitMB = SettingsManager.shared.trackCacheLimitMB
         Task {
@@ -133,7 +144,7 @@ struct AppServices {
             self.youtubePlayer.watchRequest = YouTubeVideo(videoId: videoId, title: String(localized: "YouTube video"))
         case .playlist, .album, .artist:
             DiagnosticsLogger.app.info("URL scheme only supports song playback")
-        case .identifySong, .voiceSearch:
+        case .identifySong, .voiceSearch, .searchMusic, .searchYouTube:
             break
         }
     }

@@ -17,8 +17,9 @@ final class SettingsManager {
         case useLegacyMacOS15UI
         case sponsorBlockEnabled, sponsorBlockCategories
         case trackCacheLimitMB
-        case discordRPCEnabled, globalHotkeysEnabled, musicPlaybackRate, crossfadeDuration, showAudioSpectrum
+        case discordRPCEnabled, discordRPCPrefs, autoPauseOnHeadphoneDisconnect, globalHotkeysEnabled, musicPlaybackRate, crossfadeDuration, showAudioSpectrum
         case auddAPIToken, showRecognitionMenuBar
+        case recognitionAudioSource, recognitionAutoPlay
 
         var name: String {
             self == .useLegacyMacOS15UI ? "settings.debug.\(rawValue)" : "settings.\(rawValue)"
@@ -115,6 +116,19 @@ final class SettingsManager {
         didSet { self.save(self.discordRPCEnabled, .discordRPCEnabled) }
     }
 
+    var discordRPCPrefs: DiscordRPCPrefs {
+        didSet {
+            guard self.discordRPCPrefs != oldValue else { return }
+            if let data = try? JSONEncoder().encode(self.discordRPCPrefs) {
+                self.save(data, .discordRPCPrefs)
+            }
+        }
+    }
+
+    var autoPauseOnHeadphoneDisconnect: Bool {
+        didSet { self.save(self.autoPauseOnHeadphoneDisconnect, .autoPauseOnHeadphoneDisconnect) }
+    }
+
     var globalHotkeysEnabled: Bool {
         didSet { self.save(self.globalHotkeysEnabled, .globalHotkeysEnabled) }
     }
@@ -137,6 +151,14 @@ final class SettingsManager {
 
     var showRecognitionMenuBar: Bool {
         didSet { self.save(self.showRecognitionMenuBar, .showRecognitionMenuBar) }
+    }
+
+    var recognitionAudioSource: SongRecognitionService.CaptureSource {
+        didSet { self.save(self.recognitionAudioSource.rawValue, .recognitionAudioSource) }
+    }
+
+    var recognitionAutoPlay: Bool {
+        didSet { self.save(self.recognitionAutoPlay, .recognitionAutoPlay) }
     }
 
     private var enabledServices: [String: Bool] {
@@ -268,12 +290,16 @@ final class SettingsManager {
         self.enabledServices = load.enabledServices()
         self.trackCacheLimitMB = load.value(.trackCacheLimitMB, 500)
         self.discordRPCEnabled = load.value(.discordRPCEnabled, false)
+        self.discordRPCPrefs = load.discordRPCPrefs()
+        self.autoPauseOnHeadphoneDisconnect = load.value(.autoPauseOnHeadphoneDisconnect, true)
         self.globalHotkeysEnabled = load.value(.globalHotkeysEnabled, false)
         self.musicPlaybackRate = load.value(.musicPlaybackRate, 1.0)
         self.crossfadeDuration = load.value(.crossfadeDuration, 0.0)
         self.showAudioSpectrum = load.value(.showAudioSpectrum, true)
         self.auddAPIToken = load.value(.auddAPIToken, "")
         self.showRecognitionMenuBar = load.value(.showRecognitionMenuBar, true)
+        self.recognitionAudioSource = load.raw(.recognitionAudioSource, SongRecognitionService.CaptureSource.microphone)
+        self.recognitionAutoPlay = load.value(.recognitionAutoPlay, false)
         self.useLegacyMacOS15UI = load.debugFlag(.useLegacyMacOS15UI)
         self.applyLocalization(self.contentLanguage.languageCode)
     }
@@ -343,6 +369,13 @@ private struct Loader {
 
     func set<Control: RawRepresentable<String>>(_ key: SettingsManager.Key) -> Set<Control> {
         Set((self.defaults.stringArray(forKey: key.name) ?? []).compactMap(Control.init(rawValue:)))
+    }
+
+    func discordRPCPrefs() -> DiscordRPCPrefs {
+        guard let data = self.defaults.data(forKey: SettingsManager.Key.discordRPCPrefs.name),
+              let prefs = try? JSONDecoder().decode(DiscordRPCPrefs.self, from: data)
+        else { return .default }
+        return prefs
     }
 
     func enabledServices() -> [String: Bool] {

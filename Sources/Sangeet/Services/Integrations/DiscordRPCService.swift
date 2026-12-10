@@ -2,6 +2,108 @@ import Darwin
 import Foundation
 import Observation
 
+struct DiscordRPCPrefs: Codable, Equatable, Sendable {
+    enum LineField: String, CaseIterable, Identifiable, Codable, Sendable {
+        case title
+        case artist
+        case album
+        case nothing
+
+        var id: String { self.rawValue }
+
+        var displayName: String {
+            switch self {
+            case .title: "Song Title"
+            case .artist: "Artist"
+            case .album: "Album"
+            case .nothing: "None"
+            }
+        }
+    }
+
+    enum StatusDisplay: String, CaseIterable, Identifiable, Codable, Sendable {
+        case appName
+        case line1
+        case line2
+        case both
+
+        var id: String { self.rawValue }
+
+        var displayName: String {
+            switch self {
+            case .appName: "App Name"
+            case .line1: "Line 1"
+            case .line2: "Line 2"
+            case .both: "Line 1 + Line 2"
+            }
+        }
+
+        /// Discord `status_display_type` value for this choice.
+        var discordStatusDisplayType: Int {
+            switch self {
+            case .appName: 0
+            case .line2: 1
+            case .line1, .both: 2
+            }
+        }
+    }
+
+    var showWhenPaused: Bool = false
+    var hideDetails: Bool = false
+    var appName: String = ""
+    var customClientID: String = ""
+    var statusDisplay: StatusDisplay = .line1
+    var line1: LineField = .title
+    var line2: LineField = .artist
+    var line3: LineField = .album
+    var showArtwork: Bool = true
+    var showProgress: Bool = true
+    var clickableLink: Bool = true
+    var showListenButton: Bool = true
+
+    static let `default` = DiscordRPCPrefs()
+
+    var trimmedAppName: String {
+        self.appName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var trimmedCustomClientID: String {
+        self.customClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// App name shown when the custom field is empty.
+    var resolvedAppName: String {
+        self.trimmedAppName.isEmpty ? "Sangeet" : self.trimmedAppName
+    }
+
+    /// Discord client ID actually used for the IPC handshake.
+    var effectiveClientID: String {
+        self.trimmedCustomClientID.isEmpty ? DiscordIPCClient.clientID : self.trimmedCustomClientID
+    }
+
+    func resolve(_ field: LineField, title: String, artist: String, album: String?) -> String {
+        switch field {
+        case .title: title
+        case .artist: artist
+        case .album: album ?? ""
+        case .nothing: ""
+        }
+    }
+
+    /// Stable string representation used in the service change signature, so
+    /// any settings tweak immediately pushes an updated card to Discord.
+    var signature: String {
+        if let data = try? JSONEncoder().encode(self), let string = String(data: data, encoding: .utf8) {
+            return string
+        }
+        return [
+            String(self.showWhenPaused), String(self.hideDetails), self.appName, self.customClientID,
+            self.statusDisplay.rawValue, self.line1.rawValue, self.line2.rawValue, self.line3.rawValue,
+            String(self.showArtwork), String(self.showProgress), String(self.clickableLink), String(self.showListenButton),
+        ].joined(separator: "|")
+    }
+}
+
 enum DiscordIPCFraming {
     nonisolated static func encode(opcode: UInt32, payload: Data) -> Data {
         var data = Data(capacity: 8 + payload.count)
@@ -36,29 +138,116 @@ enum DiscordIPCFraming {
         isPlaying: Bool,
         videoId: String
     ) -> Data? {
-        var activity: [String: Any] = [
-            "type": 2,
-            "details": title,
-            "state": artist,
-            "assets": [
-                "large_image": artworkURL?.absoluteString ?? "sangeet",
-                "large_text": album ?? "Sangeet"
-            ]
-        ]
-        if isPlaying && duration > 0 {
+        self.activityPayload(
+            title: title,
+            artist: artist,
+            album: album,
+            artworkURL: artworkURL,
+            videoId: videoId,
+            elapsedSeconds: progress,
+            durationSeconds: duration,
+            isPlaying: isPlaying,
+            pid: pid,
+            prefs: .default
+        )
+    }
+
+    /// Prefs-aware activity payload. Honors `hideDetails`, the line/status
+    /// customization, artwork/progress/button toggles, and the paused state.
+    nonisolated static func activityPayload(
+        title: String,
+        artist: String,
+        album: String?,
+        artworkURL: URL?,
+        videoId: String,
+        elapsedSeconds: TimeInterval,
+        durationSeconds: TimeInterval,
+        isPlaying: Bool,
+        pid: Int32,
+        prefs: DiscordRPCPrefs
+    ) -> Data {
+        let trimmedAppName = prefs.appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var activity: [String: Any] = ["type": 2]
+
+        if prefs.hideDetails {
+            activity["status_display_type"] = 0
+            if !trimmedAppName.isEmpty {
+                activity["name"] = trimmedAppName
+            }
+            return self.wrapActivity(activity, pid: pid)
+        }
+
+        activity["status_display_type"] = prefs.statusDisplay.discordStatusDisplayType
+        if !trimmedAppName.isEmpty {
+            activity["name"] = trimmedAppName
+        }
+
+        let resolvedLine1 = prefs.resolve(prefs.line1, title: title, artist: artist, album: album)
+        let resolvedLine2 = prefs.resolve(prefs.line2, title: title, artist: artist, album: album)
+        let resolvedLine3 = prefs.resolve(prefs.line3, title: title, artist: artist, album: album)
+
+        let detailsValue: String
+        let stateValue: String?
+        switch prefs.statusDisplay {
+        case .both:
+            detailsValue = [resolvedLine1, resolvedLine2]
+                .filter { !$0.isEmpty }
+                .joined(separator: " — ")
+            stateValue = isPlaying ? nil : "Paused"
+        case .appName, .line1, .line2:
+            detailsValue = resolvedLine1
+            if isPlaying {
+                stateValue = resolvedLine2.isEmpty ? nil : resolvedLine2
+            } else {
+                // Suffix the state with "Paused"; omit it entirely when there
+                // is no line 2 to suffix (`small_text` still says "Paused").
+                stateValue = resolvedLine2.isEmpty ? nil : "\(resolvedLine2) • Paused"
+            }
+        }
+        if !detailsValue.isEmpty {
+            activity["details"] = detailsValue
+        }
+        if let stateValue, !stateValue.isEmpty {
+            activity["state"] = stateValue
+        }
+
+        if prefs.clickableLink, !videoId.isEmpty {
+            activity["details_url"] = "https://music.youtube.com/watch?v=\(videoId)"
+        }
+
+        var assets: [String: Any] = [:]
+        if prefs.showArtwork {
+            let artworkString = artworkURL.flatMap { $0.absoluteString.count <= 256 ? $0.absoluteString : nil }
+            assets["large_image"] = artworkString ?? "sangeet"
+            assets["large_text"] = resolvedLine3.isEmpty ? "Sangeet" : resolvedLine3
+        }
+        if !isPlaying {
+            assets["small_text"] = "Paused"
+        }
+        if !assets.isEmpty {
+            activity["assets"] = assets
+        }
+
+        if prefs.showProgress, isPlaying, durationSeconds > 0 {
             let now = Date().timeIntervalSince1970
-            let start = Int64(now - max(0, progress))
+            let start = Int64(now - max(0, elapsedSeconds))
             activity["timestamps"] = [
                 "start": start,
-                "end": start + Int64(duration)
+                "end": start + Int64(durationSeconds)
             ]
         }
-        if !videoId.isEmpty {
+
+        if prefs.showListenButton, !videoId.isEmpty {
             activity["buttons"] = [[
                 "label": "Listen on YouTube Music",
                 "url": "https://music.youtube.com/watch?v=\(videoId)"
             ]]
         }
+
+        return self.wrapActivity(activity, pid: pid)
+    }
+
+    nonisolated private static func wrapActivity(_ activity: [String: Any], pid: Int32) -> Data {
         let object: [String: Any] = [
             "cmd": "SET_ACTIVITY",
             "args": [
@@ -67,7 +256,7 @@ enum DiscordIPCFraming {
             ],
             "nonce": UUID().uuidString
         ]
-        return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }
 
     nonisolated static func buildClearPayload(pid: Int32) -> Data? {
@@ -81,6 +270,11 @@ enum DiscordIPCFraming {
         ]
         return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
+
+    /// Alias matching the shorthand name used in specs/docs.
+    nonisolated static func clearPayload(pid: Int32) -> Data? {
+        self.buildClearPayload(pid: pid)
+    }
 }
 
 actor DiscordIPCClient {
@@ -88,36 +282,50 @@ actor DiscordIPCClient {
 
     private var fd: Int32 = -1
     private var nextConnectAttempt: ContinuousClock.Instant?
+    private var connectedClientID: String?
 
     var isConnected: Bool { self.fd >= 0 }
 
     func disconnect() {
-        guard self.fd >= 0 else { return }
-        Darwin.close(self.fd)
+        if self.fd >= 0 {
+            Darwin.close(self.fd)
+        }
         self.fd = -1
+        self.connectedClientID = nil
     }
 
-    func connectIfNeeded() -> Bool {
-        if self.fd >= 0 { return true }
+    func connectIfNeeded(clientID: String = DiscordIPCClient.clientID) -> Bool {
+        let effectiveClientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.clientID
+            : clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if self.fd >= 0 {
+            if self.connectedClientID == effectiveClientID { return true }
+            // Custom client ID changed: drop the old connection and reconnect
+            // cleanly (immediately, without honoring the old backoff window).
+            self.disconnect()
+            self.nextConnectAttempt = nil
+        }
         if let nextConnectAttempt, ContinuousClock.now < nextConnectAttempt { return false }
         guard let socketFD = Self.openSocket() else {
             self.nextConnectAttempt = ContinuousClock.now + .seconds(30)
             return false
         }
         self.fd = socketFD
-        guard Self.performHandshake(fd: socketFD) else {
+        guard Self.performHandshake(fd: socketFD, clientID: effectiveClientID) else {
             Darwin.close(socketFD)
             self.fd = -1
+            self.connectedClientID = nil
             self.nextConnectAttempt = ContinuousClock.now + .seconds(30)
             return false
         }
+        self.connectedClientID = effectiveClientID
         self.nextConnectAttempt = nil
         return true
     }
 
     /// Sends one JSON payload framed with opcode 1 (FRAME). Returns false on any failure.
-    func send(jsonPayload: Data) -> Bool {
-        guard self.connectIfNeeded() else { return false }
+    func send(jsonPayload: Data, clientID: String = DiscordIPCClient.clientID) -> Bool {
+        guard self.connectIfNeeded(clientID: clientID) else { return false }
         let framed = DiscordIPCFraming.encode(opcode: 1, payload: jsonPayload)
         guard Self.writeAll(fd: self.fd, data: framed) else {
             self.disconnect()
@@ -186,7 +394,14 @@ actor DiscordIPCClient {
     }
 
     nonisolated static func performHandshake(fd: Int32) -> Bool {
-        let payload = Data("{\"v\":1,\"client_id\":\"\(clientID)\"}".utf8)
+        self.performHandshake(fd: fd, clientID: self.clientID)
+    }
+
+    nonisolated static func performHandshake(fd: Int32, clientID: String) -> Bool {
+        let escapedClientID = clientID
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let payload = Data("{\"v\":1,\"client_id\":\"\(escapedClientID)\"}".utf8)
         guard writeAll(fd: fd, data: DiscordIPCFraming.encode(opcode: 0, payload: payload)) else { return false }
         // 1s poll timeout for the handshake reply, then read header + payload.
         var pollFD = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -260,6 +475,7 @@ final class DiscordRPCService {
     private func observe() {
         withObservationTracking {
             _ = self.settingsManager.discordRPCEnabled
+            _ = self.settingsManager.discordRPCPrefs
             _ = self.player.currentTrack
             _ = self.player.state
             _ = self.player.progress
@@ -275,8 +491,13 @@ final class DiscordRPCService {
 
     private func sync() {
         guard !UITestConfig.isRunningUnitTests && !UITestConfig.isUITestMode else { return }
+        let prefs = self.settingsManager.discordRPCPrefs
+        let isPlaying = self.player.isPlaying
+        // Paused (not stopped/nil): a track is loaded but playback is paused.
+        let isPaused = self.player.state == .paused && self.player.currentTrack != nil
         guard self.settingsManager.discordRPCEnabled,
-              let track = self.player.currentTrack, self.player.isPlaying,
+              let track = self.player.currentTrack,
+              isPlaying || (prefs.showWhenPaused && isPaused),
               !track.videoId.isEmpty, track.title != "Loading..."
         else {
             self.clearAndDisconnect()
@@ -285,28 +506,32 @@ final class DiscordRPCService {
         let duration = self.player.duration > 0 ? self.player.duration : (track.duration ?? 0)
         let signature = [
             track.videoId, track.title, track.artistsDisplay, track.album?.title ?? "",
-            track.thumbnailURL?.absoluteString ?? "", String(Int(duration.rounded()))
+            track.thumbnailURL?.absoluteString ?? "", String(Int(duration.rounded())),
+            isPlaying ? "playing" : "paused", prefs.signature
         ].joined(separator: "|")
         if signature == self.lastSignature, let reportedAt = self.lastReportedAt, self.lastVideoId == track.videoId {
+            if !isPlaying { return }
             let expected = self.lastReportedProgress + ContinuousClock.now.timeIntervalSince(reportedAt)
             if abs(self.player.progress - expected) <= 2 { return }
         }
-        guard let payload = DiscordIPCFraming.buildActivityPayload(
-            pid: self.pid,
+        let payload = DiscordIPCFraming.activityPayload(
             title: track.title,
             artist: track.artistsDisplay.isEmpty ? "Unknown Artist" : track.artistsDisplay,
             album: track.album?.title,
             artworkURL: track.thumbnailURL ?? track.fallbackThumbnailURL,
-            duration: duration,
-            progress: self.player.progress,
-            isPlaying: true,
-            videoId: track.videoId
-        ) else { return }
+            videoId: track.videoId,
+            elapsedSeconds: self.player.progress,
+            durationSeconds: duration,
+            isPlaying: isPlaying,
+            pid: self.pid,
+            prefs: prefs
+        )
         self.lastSignature = signature
         self.lastVideoId = track.videoId
         self.lastReportedProgress = self.player.progress
         self.lastReportedAt = .now
-        Task { [weak self] in await self?.client.send(jsonPayload: payload) }
+        let effectiveClientID = prefs.effectiveClientID
+        Task { [weak self] in await self?.client.send(jsonPayload: payload, clientID: effectiveClientID) }
     }
 
     private func clearAndDisconnect() {

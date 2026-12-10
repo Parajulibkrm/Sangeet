@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MusicSettingsView: View {
     @State private var settings = SettingsManager.shared
+    @State private var isDiscordSettingsPresented = false
 
     var body: some View {
         Form {
@@ -43,14 +44,32 @@ struct MusicSettingsView: View {
                 .help(String(localized: "Fade the end of one track into the start of the next"))
                 Toggle(String(localized: "Live Audio Spectrum"), isOn: self.$settings.showAudioSpectrum)
                     .help(String(localized: "Show the live spectrum in the equalizer while audio is playing"))
+                Toggle("Auto-Pause on Headphone Disconnect", isOn: self.$settings.autoPauseOnHeadphoneDisconnect)
+                    .help(String(localized: "Pause music and video automatically when Bluetooth or wired headphones disconnect."))
             }
             Section(String(localized: "Integrations")) {
                 Toggle(String(localized: "Discord Rich Presence"), isOn: self.$settings.discordRPCEnabled)
                     .help("Share your currently playing track as a Listening status on Discord.")
+                if self.settings.discordRPCEnabled {
+                    Button("Customize Discord Presence…") {
+                        self.isDiscordSettingsPresented = true
+                    }
+                    .controlSize(.small)
+                    .sheet(isPresented: self.$isDiscordSettingsPresented) {
+                        DiscordSettingsView()
+                    }
+                }
                 Toggle(String(localized: "Global Media Hotkeys"), isOn: self.$settings.globalHotkeysEnabled)
                     .help("Control playback from any app using ⌃⌥Space, ⌃⌥→, ⌃⌥←, ⌃⌥L, and ⌃⌥M.")
                 Toggle("Song Recognition Menu Bar", isOn: self.$settings.showRecognitionMenuBar)
                     .help(String(localized: "Show a menu bar icon to identify and collect nearby songs anytime."))
+                Picker("Recognition Audio Source", selection: self.$settings.recognitionAudioSource) {
+                    ForEach(SongRecognitionService.CaptureSource.allCases) { source in
+                        Text(source.longDisplayName).tag(source)
+                    }
+                }
+                Toggle("Auto-Play Identified Songs", isOn: self.$settings.recognitionAutoPlay)
+                    .help(String(localized: "Automatically play a song in Sangeet as soon as it is identified."))
                 HStack {
                     Text("AudD API Token", comment: "Settings label for optional AudD song recognition token")
                     Spacer()
