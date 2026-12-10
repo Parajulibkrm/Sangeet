@@ -4,6 +4,11 @@ struct SyncedLyricsDisplayView: View {
     let lyrics: SyncedLyrics
     let currentLineIndex: Int?
     let displayTimeMs: Int?
+    var fontScale: Double = 1.0
+    var textOpacity: Double = 1.0
+    var verticalPadding: CGFloat = 150
+    var horizontalPadding: CGFloat = 24
+    var showsRomanization: Bool?
     let onSeek: (Int) -> Void
 
     @State private var currentLineId: UUID?
@@ -15,8 +20,8 @@ struct SyncedLyricsDisplayView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .center, spacing: 20) {
-                    Spacer().frame(height: 150)
+                LazyVStack(alignment: .center, spacing: max(12, 20 * self.fontScale)) {
+                    Spacer().frame(height: self.verticalPadding)
 
                     ForEach(self.lyrics.lines.indices, id: \.self) { lineIndex in
                         let line = self.lyrics.lines[lineIndex]
@@ -24,14 +29,17 @@ struct SyncedLyricsDisplayView: View {
                         SyncedLineView(
                             line: line,
                             status: status,
+                            fontScale: self.fontScale,
+                            textOpacity: self.textOpacity,
+                            showsRomanization: self.showsRomanization,
                             onTap: { self.onSeek(line.timeInMs) }
                         )
                         .id(line.id)
                     }
 
-                    Spacer().frame(height: 150)
+                    Spacer().frame(height: self.verticalPadding)
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, self.horizontalPadding)
             }
             .scrollIndicators(.hidden)
             .onChange(of: self.currentLineIndex, initial: true) { _, newLineIndex in
@@ -68,25 +76,40 @@ struct SyncedLyricsDisplayView: View {
 struct SyncedLineView: View {
     let line: SyncedLyricLine
     let status: SyncedLyrics.LineStatus
+    var fontScale: Double = 1.0
+    var textOpacity: Double = 1.0
+    var showsRomanization: Bool?
     let onTap: () -> Void
 
     private let animation = Animation.spring(response: 0.4, dampingFraction: 0.8)
 
+    private var shouldShowRomanization: Bool {
+        self.showsRomanization ?? SettingsManager.shared.romanizationEnabled
+    }
+
     var body: some View {
         VStack(spacing: 4) {
             Text(self.line.text.isEmpty ? "♪" : self.line.text)
-                .font(.system(size: self.status == .current ? 26 : 20, weight: self.status == .current ? .bold : .medium, design: .default))
+                .font(.system(
+                    size: (self.status == .current ? 26 : 20) * self.fontScale,
+                    weight: self.status == .current ? .bold : .medium,
+                    design: .default
+                ))
                 .foregroundStyle(self.status == .current ? .primary : (self.status == .previous ? .secondary : .tertiary))
 
-            if SettingsManager.shared.romanizationEnabled, let romaji = Romanizer.romanize(self.line.text) {
+            if self.shouldShowRomanization, let romaji = Romanizer.romanize(self.line.text) {
                 Text(romaji)
-                    .font(.system(size: self.status == .current ? 18 : 14, weight: .regular, design: .default))
+                    .font(.system(
+                        size: (self.status == .current ? 18 : 14) * self.fontScale,
+                        weight: .regular,
+                        design: .default
+                    ))
                     .italic()
                     .foregroundStyle(self.status == .current ? .secondary : .tertiary)
                     .opacity(self.status == .current ? 0.8 : 0.5)
             }
         }
-        .opacity(self.status == .current ? 1.0 : (self.status == .previous ? 0.6 : 0.4))
+        .opacity((self.status == .current ? 1.0 : (self.status == .previous ? 0.6 : 0.4)) * self.textOpacity)
         .scaleEffect(self.status == .current ? 1.05 : 1.0)
         .blur(radius: self.status == .current ? 0 : 0.5)
         .animation(self.animation, value: self.status)

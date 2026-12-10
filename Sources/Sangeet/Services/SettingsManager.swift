@@ -20,6 +20,7 @@ final class SettingsManager {
         case discordRPCEnabled, discordRPCPrefs, autoPauseOnHeadphoneDisconnect, globalHotkeysEnabled, musicPlaybackRate, crossfadeDuration, showAudioSpectrum
         case auddAPIToken, showRecognitionMenuBar
         case recognitionAudioSource, recognitionAutoPlay
+        case floatingLyricsOpacity, floatingLyricsTextOpacity, floatingLyricsFontScale, floatingLyricsOnTop, floatingLyricsAmbientGlow
 
         var name: String {
             self == .useLegacyMacOS15UI ? "settings.debug.\(rawValue)" : "settings.\(rawValue)"
@@ -217,6 +218,26 @@ final class SettingsManager {
         didSet { self.save(self.keepYouTubeVideoOnTop, .keepYouTubeVideoOnTop) }
     }
 
+    var floatingLyricsOpacity: Double {
+        didSet { self.save(self.floatingLyricsOpacity, .floatingLyricsOpacity) }
+    }
+
+    var floatingLyricsTextOpacity: Double {
+        didSet { self.save(self.floatingLyricsTextOpacity, .floatingLyricsTextOpacity) }
+    }
+
+    var floatingLyricsFontScale: Double {
+        didSet { self.save(self.floatingLyricsFontScale, .floatingLyricsFontScale) }
+    }
+
+    var floatingLyricsOnTop: Bool {
+        didSet { self.save(self.floatingLyricsOnTop, .floatingLyricsOnTop) }
+    }
+
+    var floatingLyricsAmbientGlow: Bool {
+        didSet { self.save(self.floatingLyricsAmbientGlow, .floatingLyricsAmbientGlow) }
+    }
+
     var smartShuffleEnabled: Bool {
         didSet { self.save(self.smartShuffleEnabled, .smartShuffleEnabled) }
     }
@@ -300,6 +321,11 @@ final class SettingsManager {
         self.showRecognitionMenuBar = load.value(.showRecognitionMenuBar, true)
         self.recognitionAudioSource = load.raw(.recognitionAudioSource, SongRecognitionService.CaptureSource.microphone)
         self.recognitionAutoPlay = load.value(.recognitionAutoPlay, false)
+        self.floatingLyricsOpacity = min(max(load.value(.floatingLyricsOpacity, 0.78), 0.0), 1.0)
+        self.floatingLyricsTextOpacity = min(max(load.value(.floatingLyricsTextOpacity, 1.0), 0.35), 1.0)
+        self.floatingLyricsFontScale = min(max(load.value(.floatingLyricsFontScale, 1.0), 0.65), 1.6)
+        self.floatingLyricsOnTop = load.value(.floatingLyricsOnTop, true)
+        self.floatingLyricsAmbientGlow = load.value(.floatingLyricsAmbientGlow, true)
         self.useLegacyMacOS15UI = load.debugFlag(.useLegacyMacOS15UI)
         self.applyLocalization(self.contentLanguage.languageCode)
     }

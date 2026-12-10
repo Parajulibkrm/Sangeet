@@ -126,11 +126,31 @@ struct MiniPlayerWindow: View {
                 }
             }
             Spacer()
-            MiniPlayerCommandPill(detailPane: self.$detailPane, panelToggle: self.panelToggle)
-                .opacity(self.showsCommandPill ? 1 : 0)
-                .blur(radius: self.showsCommandPill ? 0 : 5)
-                .scaleEffect(self.showsCommandPill ? 1 : 0.96, anchor: .topTrailing)
-                .animation(AppAnimation.snappy, value: self.showsCommandPill)
+            ZStack(alignment: .trailing) {
+                if self.settings.keepMiniPlayerOnTop, !self.showsCommandPill {
+                    Button {
+                        HapticService.toggle()
+                        self.settings.keepMiniPlayerOnTop = false
+                        MiniPlayerWindowController.shared.syncWindowState(animated: false)
+                    } label: {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(PackageResourceLookup.brandAccent)
+                            .frame(width: 24, height: 24)
+                            .background(.black.opacity(0.24), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "Pinned on Top — Click to Unpin"))
+                    .transition(.opacity)
+                }
+
+                MiniPlayerCommandPill(detailPane: self.$detailPane, panelToggle: self.panelToggle)
+                    .opacity(self.showsCommandPill ? 1 : 0)
+                    .blur(radius: self.showsCommandPill ? 0 : 5)
+                    .scaleEffect(self.showsCommandPill ? 1 : 0.96, anchor: .topTrailing)
+                    .allowsHitTesting(self.showsCommandPill)
+                    .animation(AppAnimation.snappy, value: self.showsCommandPill)
+            }
         }
         .padding(.top, 12)
         .padding(.horizontal, 16)
