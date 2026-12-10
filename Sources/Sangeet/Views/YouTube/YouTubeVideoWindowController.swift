@@ -38,6 +38,7 @@ final class YouTubeVideoWindowController {
         }
 
         let contentView = YouTubeVideoWindowContent()
+            .tint(PackageResourceLookup.brandAccent)
             .environment(youtubePlayerService)
             .environment(authService)
         let window = self.makeWindow(contentView: NSHostingView(rootView: contentView), title: title)

@@ -20,11 +20,15 @@ final class MiniPlayerWindowController: NSObject, NSWindowDelegate {
     func show(playerService: PlayerService, client: any YTMusicClientProtocol, syncedLyricsService: SyncedLyricsService, authService: AuthService) {
         let content = AnyView(
             MiniPlayerWindow(client: client)
+                .tint(PackageResourceLookup.brandAccent)
                 .environment(playerService)
                 .environment(WebKitManager.shared)
                 .environment(authService)
                 .environment(FavoritesManager.shared)
+                .environment(SidebarPinnedItemsManager.shared)
                 .environment(SongLikeStatusManager.shared)
+                .environment(EqualizerService.shared)
+                .environment(TrackDownloadManager.shared)
                 .environment(syncedLyricsService)
         )
         if let hostingView {

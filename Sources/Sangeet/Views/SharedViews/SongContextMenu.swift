@@ -13,7 +13,11 @@ struct SongContextMenu: View {
     @Environment(PlayerService.self) private var playerService
     @Environment(SongLikeStatusManager.self) private var likeStatusManager
     @Environment(AuthService.self) private var authService
-    @Environment(TrackDownloadManager.self) private var downloadManager
+    @Environment(TrackDownloadManager.self) private var injectedDownloadManager: TrackDownloadManager?
+
+    private var downloadManager: TrackDownloadManager {
+        self.injectedDownloadManager ?? TrackDownloadManager.shared
+    }
 
     var body: some View {
         if let play {
