@@ -4,13 +4,13 @@
 
 # Sangeet
 
-**Pure-native Swift 6 YouTube Music & YouTube player for macOS — zero persistent WebViews, zero third-party dependencies, ~55 MB RAM.**
+**Pure-native Swift 6 YouTube Music & YouTube player for macOS — zero persistent WebViews, zero third-party dependencies, ~80 MB RAM.**
 
 [![macOS 15.4+](https://img.shields.io/static/v1?label=macOS&message=15.4%2B%20Sequoia&style=flat-square&color=blue)](https://www.apple.com/macos/)
 [![Liquid Glass macOS 26+](https://img.shields.io/static/v1?label=macOS%2026%2B&message=Liquid%20Glass&style=flat-square&color=7c3aed)](https://www.apple.com/macos/)
 [![Swift 6](https://img.shields.io/static/v1?label=Swift&message=6.2&style=flat-square&color=orange)](https://www.swift.org/)
 [![Zero SPM Dependencies](https://img.shields.io/static/v1?label=dependencies&message=zero%20SPM&style=flat-square&color=brightgreen)](#architecture)
-[![RAM ~55 MB](https://img.shields.io/static/v1?label=idle%20RAM&message=~55%20MB&style=flat-square&color=success)](#why-sangeet)
+[![RAM ~80 MB](https://img.shields.io/static/v1?label=RAM&message=~80%20MB&style=flat-square&color=success)](#memory-benchmark)
 [![License MIT](https://img.shields.io/static/v1?label=License&message=MIT&style=flat-square&color=lightgrey)](LICENSE)
 [![Version 0.5.0](https://img.shields.io/static/v1?label=version&message=0.5.0&style=flat-square&color=blue)](CHANGELOG.md)
 
@@ -48,8 +48,7 @@ browser-free InnerTube stream resolution (inspired by [ytm-rs](https://github.co
 - **Zero third-party SwiftPM dependencies** (`Package.swift` declares `dependencies: []`). Only
   Apple frameworks, plus the bundled Unlicense JavaScript solver executed in `JavaScriptCore`.
 
-Result: a native app that idles around **~55 MB RAM**, with native Liquid Glass (macOS 26+),
-Control Center / Now Playing, AirPlay 2, and system media keys throughout.
+Result: a single-process native app running around **~80 MB RAM**, with native Liquid Glass (macOS 26+), Control Center / Now Playing, AirPlay 2, and system media keys throughout — **~3.5× less memory than `ytm-rs`** and **~9× less than WebView-backed Kaset** (see [Memory benchmark](#memory-benchmark)).
 
 ---
 
@@ -96,17 +95,34 @@ Control Center / Now Playing, AirPlay 2, and system media keys throughout.
 
 ---
 
+## Memory benchmark
+
+Measured live on Apple Silicon macOS with Apple's `footprint` tool (`phys_footprint` — the same physical memory metric shown in Activity Monitor) after launching each app and playing a song:
+
+| App | Processes | Memory (`phys_footprint`) | Peak `phys_footprint` | Where the memory goes |
+|---|---:|---:|---:|---|
+| **Sangeet** | **1** | **~80 MB** | **153 MB** | Native SwiftUI + `AVQueuePlayer` + in-process `MTAudioProcessingTap` — **0 WebKit processes** |
+| **ytm-rs** | 1 | **278 MB** *(~3.5×)* | 499 MB | `64 MB` heap + **`179 MB` GPU surfaces** (`104 MB` IOSurface, `43 MB` unmapped graphics, `32 MB` IOAccelerator) — 0 WebKit |
+| **Kaset** | 6 | **733 MB** *(~9×)* | 969 MB *(sum)* | `114 MB` main app + **`477 MB` `WebKit.WebContent`** (peak `637 MB`) + `114 MB` `WebKit.GPU` + `22 MB` `WebKit.Networking` + `6 MB` Audio SandboxHelpers (×2) |
+
+> **Why the gap?**
+> - **Kaset** keeps a persistent `WKWebView` alive for playback; its three WebKit XPC helpers alone account for **613 MB** (84% of its footprint).
+> - **ytm-rs** avoids WebKit, but its custom GPU-rendered UI allocates **~179 MB** of `IOSurface` / `IOAccelerator` textures on macOS.
+> - **Sangeet** uses native SwiftUI/AppKit + `AVQueuePlayer` + in-process `MTAudioProcessingTap` in a single process, keeping both CPU heap and GPU surfaces small.
+
+---
+
 ## Feature comparison
 
 Sangeet vs. Kaset vs. ytm-rs vs. the YouTube Music web player (browser). ● full · ◐ partial/beta ·
-○ no · — not applicable / not documented. Competitor cells reflect public documentation at the
-time of writing — check upstream for the latest state.
+○ no · — not applicable / not documented. Competitor cells reflect public documentation and live
+local testing at the time of writing — check upstream for the latest state.
 
 | Dimension | **Sangeet** | Kaset | ytm-rs | YouTube Music (Browser) |
 |---|---|---|---|---|
 | Platform / Language | macOS · Swift 6 | macOS · Swift | macOS · Rust-based | Web · Chromium |
-| Typical idle RAM | ~55 MB | Low (native) | Low (native) | 300–600+ MB |
-| Persistent WebView / browser engine | ○ none (disposable login sheet only) | ◐ limited (login) | ○ none | ● entire player is the web page |
+| Measured RAM | **~80 MB** (1 proc) | 733 MB (6 procs · 613 MB WebKit) | 278 MB (1 proc · 179 MB GPU) | 400–800+ MB |
+| Persistent WebView / browser engine | ○ none (disposable login sheet only) | ● persistent `WKWebView` (3 XPC procs) | ○ none | ● entire player is the web page |
 | Third-party dependencies | ○ zero SPM deps | ○ Apple frameworks | — | ● browser + web app |
 | Native YouTube Music UI | ● SwiftUI | ● SwiftUI | ● desktop UI | ○ website |
 | Native regular YouTube video player | ● `AVPlayer`, 1080p HLS | ○ music-focused | ○ music-focused | ● web player |
