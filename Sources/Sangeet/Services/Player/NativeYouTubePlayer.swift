@@ -206,7 +206,11 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
                         options.activeAudioTrackID = selected.extendedLanguageTag ?? selected.displayName
                     }
                 } else if let selected, let match = Self.matchingAudioTrack(
-                    options: group.options, selected: selected, tracks: options.audioTracks
+                    selected: AudibleOptionDescriptor(
+                        extendedLanguageTag: selected.extendedLanguageTag,
+                        displayName: selected.displayName
+                    ),
+                    tracks: options.audioTracks
                 ) {
                     options.activeAudioTrackID = match.id
                 }
@@ -243,25 +247,25 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
 
     func setAudioTrack(id: String) {
         self.activeAudioTrackID = id
-        guard let item = self.avPlayer.currentItem, let stream = self.currentStream else { return }
+        guard let item = self.avPlayer.currentItem else { return }
         let asset = item.asset
-        let tracks = stream.audioTracks
+        let tracks = self.currentStream?.audioTracks ?? []
         Task { @MainActor [weak self] in
-            guard self != nil, let group = try? await asset.loadMediaSelectionGroup(for: .audible) else { return }
-            let track = tracks.first { $0.id == id }
-            let option = group.options.first { option in
-                guard let track else { return false }
-                if let tag = option.extendedLanguageTag, !tag.isEmpty {
-                    let loweredTag = tag.lowercased()
-                    let loweredName = track.displayName.lowercased()
-                    if loweredName.contains(loweredTag) || loweredTag.contains(loweredName) { return true }
-                }
-                return !option.displayName.isEmpty
-                    && (track.displayName.lowercased() == option.displayName.lowercased()
-                        || option.displayName.lowercased().contains(track.displayName.lowercased()))
-            } ?? (tracks.count == 1 ? group.options.first : nil)
-            if let option {
-                item.select(option, in: group)
+            guard let self, self.activeAudioTrackID == id, self.avPlayer.currentItem === item,
+                  let group = try? await asset.loadMediaSelectionGroup(for: .audible)
+            else { return }
+            let descriptors = group.options.map {
+                AudibleOptionDescriptor(
+                    extendedLanguageTag: $0.extendedLanguageTag,
+                    displayName: $0.displayName
+                )
+            }
+            if let index = Self.bestMatchingAudibleIndex(for: id, tracks: tracks, in: descriptors),
+               group.options.indices.contains(index)
+            {
+                item.select(group.options[index], in: group)
+            } else if tracks.count == 1, let first = group.options.first {
+                item.select(first, in: group)
             }
         }
     }
@@ -517,24 +521,100 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
         return 0
     }
 
-    private static func matchingAudioTrack(
-        options _: [AVMediaSelectionOption],
-        selected: AVMediaSelectionOption,
-        tracks: [YouTubeAudioTrack]
-    ) -> YouTubeAudioTrack? {
-        if let tag = selected.extendedLanguageTag, !tag.isEmpty {
-            let loweredTag = tag.lowercased()
-            if let match = tracks.first(where: { $0.displayName.lowercased().contains(loweredTag) }) {
-                return match
+    struct AudibleOptionDescriptor: Equatable, Sendable {
+        let extendedLanguageTag: String?
+        let displayName: String
+    }
+
+    nonisolated static func languageTag(fromTrackID id: String) -> String {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = trimmed.split(separator: ".", maxSplits: 1).first.map(String.init) ?? trimmed
+        return prefix.lowercased().replacingOccurrences(of: "_", with: "-")
+    }
+
+    private nonisolated static func baseLanguage(of tag: String) -> String {
+        tag.split(separator: "-", maxSplits: 1).first.map(String.init) ?? tag
+    }
+
+    private nonisolated static func matchScore(
+        targetID: String,
+        track: YouTubeAudioTrack?,
+        option: AudibleOptionDescriptor
+    ) -> Int {
+        let targetTag = Self.languageTag(fromTrackID: targetID)
+        let targetBase = Self.baseLanguage(of: targetTag)
+        let rawIDLowered = targetID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        let optionTag = (option.extendedLanguageTag ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
+        let optionBase = Self.baseLanguage(of: optionTag)
+        let optionName = option.displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trackName = (track?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        var score = 0
+        if !targetTag.isEmpty, targetTag == optionTag {
+            score = 100
+        } else if !rawIDLowered.isEmpty, rawIDLowered == optionTag || rawIDLowered == optionName {
+            score = 95
+        } else if !trackName.isEmpty, trackName == optionName {
+            score = 85
+        } else if !targetBase.isEmpty, !optionBase.isEmpty, targetBase == optionBase {
+            score = 60
+        } else {
+            return 0
+        }
+
+        if let track {
+            let optionIsOriginal = optionName.contains("original")
+            let optionIsDubbed = optionName.contains("dubbed") || optionName.contains("auto")
+            if track.isOriginal {
+                if optionIsOriginal { score += 20 }
+                if optionIsDubbed { score -= 10 }
+            } else if track.isAutoDubbed {
+                if optionIsDubbed { score += 15 }
+                if optionIsOriginal { score -= 10 }
+            } else {
+                if optionIsDubbed { score += 10 }
+                if optionIsOriginal { score -= 5 }
             }
         }
-        let loweredName = selected.displayName.lowercased()
-        return tracks.first { track in
-            let loweredTrack = track.displayName.lowercased()
-            return loweredName == loweredTrack
-                || loweredName.contains(loweredTrack)
-                || loweredTrack.contains(loweredName)
+        return score
+    }
+
+    nonisolated static func bestMatchingAudibleIndex(
+        for id: String,
+        tracks: [YouTubeAudioTrack],
+        in options: [AudibleOptionDescriptor]
+    ) -> Int? {
+        let track = tracks.first { $0.id == id }
+        var bestIndex: Int?
+        var bestScore = 0
+        for (index, option) in options.enumerated() {
+            let score = Self.matchScore(targetID: id, track: track, option: option)
+            if score > bestScore {
+                bestScore = score
+                bestIndex = index
+            }
         }
+        return bestIndex
+    }
+
+    nonisolated static func matchingAudioTrack(
+        selected: AudibleOptionDescriptor,
+        tracks: [YouTubeAudioTrack]
+    ) -> YouTubeAudioTrack? {
+        var bestTrack: YouTubeAudioTrack?
+        var bestScore = 0
+        for track in tracks {
+            let score = Self.matchScore(targetID: track.id, track: track, option: selected)
+            if score > bestScore {
+                bestScore = score
+                bestTrack = track
+            }
+        }
+        return bestTrack
     }
 
     // MARK: - Observers

@@ -28,6 +28,8 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSAccentColorName</key>
+    <string>AccentColor</string>
     <key>NSAppleScriptEnabled</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>

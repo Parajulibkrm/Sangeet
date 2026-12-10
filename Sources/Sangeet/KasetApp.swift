@@ -35,6 +35,7 @@ struct KasetApp: App {
             SettingsView()
                 .id(self.settings.contentLanguage)
                 .environment(\.locale, self.settings.contentLanguage.locale)
+                .tint(PackageResourceLookup.brandAccent)
                 .inject(self.services)
         }
         .commands {
@@ -47,6 +48,7 @@ struct KasetApp: App {
                 : self.$settings.showRecognitionMenuBar
         ) {
             RecognitionMenuBarView(services: self.services, showMainWindow: self.showMainWindow)
+                .tint(PackageResourceLookup.brandAccent)
                 .inject(self.services)
         } label: {
             Label(
@@ -64,6 +66,7 @@ struct KasetApp: App {
             .id(self.settings.contentLanguage)
             .environment(\.locale, self.settings.contentLanguage.locale)
             .environment(\.usesLegacyMacOS15UI, self.settings.useLegacyMacOS15UI)
+            .tint(PackageResourceLookup.brandAccent)
             .inject(self.services)
             .background {
                 WindowAccessor { [weak appDelegate] in appDelegate?.registerMainWindow($0) }

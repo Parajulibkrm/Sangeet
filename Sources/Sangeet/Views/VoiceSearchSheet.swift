@@ -101,16 +101,16 @@ struct VoiceSearchSheet: View {
         return ZStack {
             if isListening {
                 Circle()
-                    .fill(Color.red.opacity(0.08))
+                    .fill(PackageResourceLookup.brandAccent.opacity(0.08))
                     .frame(width: 72, height: 72)
                     .scaleEffect(1.0 + CGFloat(self.service.inputLevel) * 0.9)
                 Circle()
-                    .fill(Color.red.opacity(0.15))
+                    .fill(PackageResourceLookup.brandAccent.opacity(0.15))
                     .frame(width: 72, height: 72)
                     .scaleEffect(1.0 + CGFloat(self.service.inputLevel) * 0.45)
             }
             Circle()
-                .fill(Color.red)
+                .fill(PackageResourceLookup.brandAccent)
                 .frame(width: 64, height: 64)
                 .overlay {
                     Image(systemName: "mic.fill")
