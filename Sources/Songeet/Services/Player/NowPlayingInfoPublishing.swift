@@ -20,6 +20,18 @@ protocol NowPlayingInfoPublishing: AnyObject {
     func clearNowPlayingInfo()
 }
 
+private struct SendableImageBox: @unchecked Sendable {
+    let image: NSImage
+}
+
+private nonisolated func makeNowPlayingArtwork(from image: NSImage) -> MPMediaItemArtwork {
+    let size = image.size
+    let box = SendableImageBox(image: image)
+    return MPMediaItemArtwork(boundsSize: size) { _ in
+        box.image
+    }
+}
+
 extension MPNowPlayingInfoCenter: NowPlayingInfoPublishing {
     static let nativeClaimServiceIdentifier = "com.songeet.app.native-now-playing-claim"
 
@@ -56,8 +68,7 @@ extension MPNowPlayingInfoCenter: NowPlayingInfoPublishing {
             info[MPMediaItemPropertyPlaybackDuration] = metadata.duration
         }
         if let artwork = metadata.artwork {
-            let size = artwork.size
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: size) { _ in artwork }
+            info[MPMediaItemPropertyArtwork] = makeNowPlayingArtwork(from: artwork)
         }
         self.nowPlayingInfo = info
         self.playbackState = metadata.isPlaying ? .playing : .paused

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MediaPlayer
 import Testing
@@ -360,6 +361,34 @@ struct AudioDSPAndNowPlayingTests {
     func nativeClaimPlaybackStateMapsToMediaPlayerState() {
         #expect(NowPlayingManager.NativeClaimPlaybackState.playing.mediaPlayerPlaybackState == .playing)
         #expect(NowPlayingManager.NativeClaimPlaybackState.paused.mediaPlayerPlaybackState == .paused)
+    }
+
+    @Test
+    func publishFullMetadataArtworkCallbackSafeOffMainQueue() async {
+        let image = NSImage(size: NSSize(width: 64, height: 64))
+        let center = MPNowPlayingInfoCenter.default()
+        defer { center.clearNowPlayingInfo() }
+
+        center.publishFullMetadata(NativeNowPlayingMetadata(
+            title: "Test Track",
+            artist: "Test Artist",
+            album: "Test Album",
+            duration: 180,
+            elapsedTime: 12,
+            isPlaying: true,
+            artwork: image
+        ))
+
+        let artwork = center.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        #expect(artwork != nil)
+
+        let returnedSize: CGSize? = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let rendered = artwork?.image(at: CGSize(width: 64, height: 64))
+                continuation.resume(returning: rendered?.size)
+            }
+        }
+        #expect(returnedSize == CGSize(width: 64, height: 64))
     }
 }
 

@@ -660,17 +660,43 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         }
     }
 
+    private nonisolated static func observeCurrentItem(
+        of player: AVQueuePlayer,
+        handler: @escaping @Sendable () -> Void
+    ) -> NSKeyValueObservation {
+        player.observe(\.currentItem, options: [.new]) { _, _ in
+            handler()
+        }
+    }
+
+    private nonisolated static func observeExternalPlayback(
+        of player: AVQueuePlayer,
+        handler: @escaping @Sendable (Bool) -> Void
+    ) -> NSKeyValueObservation {
+        player.observe(\.isExternalPlaybackActive, options: [.new]) { observedPlayer, _ in
+            handler(observedPlayer.isExternalPlaybackActive)
+        }
+    }
+
+    private nonisolated static func observeItemStatus(
+        of item: AVPlayerItem,
+        handler: @escaping @Sendable () -> Void
+    ) -> NSKeyValueObservation {
+        item.observe(\.status, options: [.initial, .new]) { _, _ in
+            handler()
+        }
+    }
+
     private func installPlayerObservers() {
         guard !self.observersInstalled else { return }
         self.observersInstalled = true
 
-        self.currentItemObservation = self.avPlayer.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
+        self.currentItemObservation = Self.observeCurrentItem(of: self.avPlayer) { [weak self] in
             Task { @MainActor in
                 self?.handleCurrentItemChange()
             }
         }
-        self.externalPlaybackObservation = self.avPlayer.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] player, _ in
-            let connected = player.isExternalPlaybackActive
+        self.externalPlaybackObservation = Self.observeExternalPlayback(of: self.avPlayer) { [weak self] connected in
             Task { @MainActor in
                 self?.emit(.airPlay(isConnected: connected))
             }
@@ -695,8 +721,9 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
 
     private func installItemStatusObservation(_ item: AVPlayerItem) {
         self.itemStatusObservation?.invalidate()
-        self.itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+        self.itemStatusObservation = Self.observeItemStatus(of: item) { [weak self, weak item] in
             Task { @MainActor in
+                guard let item else { return }
                 self?.handleItemStatus(item)
             }
         }
