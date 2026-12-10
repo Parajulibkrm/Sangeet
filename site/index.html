@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sangeet — Pure-Native macOS YouTube Music &amp; YouTube Player</title>
+  <meta name="description" content="Pure-native Swift 6 YouTube Music &amp; YouTube player for macOS. Zero Electron, zero persistent WebViews, zero third-party dependencies, ~80 MB RAM." />
+  <meta property="og:title" content="Sangeet — Pure-Native macOS YouTube Music &amp; YouTube Player" />
+  <meta property="og:description" content="One SwiftUI app for YouTube Music &amp; YouTube. ~80 MB RAM, in-process 6-band EQ, 1080p native PiP, ShazamKit + Mac Audio recognition, 11-command Raycast extension." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://sangeet.bikram.io" />
+  <meta property="og:image" content="https://sangeet.bikram.io/icon.png" />
+  <meta name="theme-color" content="#06070a" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="apple-touch-icon" href="/icon.png" />
+  <style>
+    :root {
+      --bg: #06070a;
+      --bg-elevated: #0d1017;
+      --surface: rgba(255, 255, 255, 0.04);
+      --surface-strong: rgba(255, 255, 255, 0.075);
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #f5f7fb;
+      --muted: #98a2b3;
+      --subtle: #667085;
+      --blue: #0a84ff;
+      --blue-bright: #409cff;
+      --blue-soft: rgba(10, 132, 255, 0.16);
+      --green: #30d158;
+      --purple: #bf5af2;
+      --orange: #ff9f0a;
+      --red: #ff453a;
+      --teal: #5ac8fa;
+      --radius: 18px;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+      --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+      line-height: 1.55;
+    }
+
+    /* Ambient top glow */
+    .ambient {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: -1;
+      background:
+        radial-gradient(900px 520px at 50% -80px, rgba(10, 132, 255, 0.22), transparent 65%),
+        radial-gradient(600px 420px at 85% 20%, rgba(90, 200, 250, 0.09), transparent 65%),
+        radial-gradient(600px 420px at 12% 35%, rgba(191, 90, 242, 0.07), transparent 65%);
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Navbar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(6, 7, 10, 0.72);
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 17px;
+      letter-spacing: -0.02em;
+    }
+    .brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      box-shadow: 0 4px 16px rgba(10, 132, 255, 0.35);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+    }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.15s;
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.15s, background 0.15s, border-color 0.15s, box-shadow 0.15s;
+      font-family: inherit;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: linear-gradient(180deg, #2595ff 0%, #0a84ff 100%);
+      color: #fff;
+      box-shadow: 0 8px 28px rgba(10, 132, 255, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .btn-primary:hover {
+      background: linear-gradient(180deg, #3da2ff 0%, #1c8eff 100%);
+      box-shadow: 0 10px 32px rgba(10, 132, 255, 0.48);
+    }
+    .btn-glass {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-glass:hover {
+      background: var(--surface-strong);
+      border-color: var(--border-strong);
+    }
+    .btn-sm { padding: 7px 14px; font-size: 13px; }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 56px;
+      text-align: center;
+    }
+    .hero-icon {
+      width: 92px;
+      height: 92px;
+      border-radius: 22px;
+      margin: 0 auto 22px;
+      display: block;
+      box-shadow: 0 20px 60px rgba(10, 132, 255, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.14);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 20px;
+    }
+    .pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px var(--green);
+    }
+    h1 {
+      margin: 0 auto 18px;
+      max-width: 820px;
+      font-size: clamp(38px, 6vw, 66px);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      line-height: 1.04;
+      background: linear-gradient(180deg, #ffffff 15%, #b8d8ff 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero-sub {
+      max-width: 650px;
+      margin: 0 auto 30px;
+      font-size: clamp(16px, 2vw, 19px);
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .hero-sub strong { color: var(--text); font-weight: 600; }
+    .hero-ctas {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    /* Quick Homebrew bar */
+    .brew-bar {
+      max-width: 700px;
+      margin: 0 auto 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px 10px 18px;
+      border-radius: 14px;
+      background: rgba(13, 16, 23, 0.85);
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+      text-align: left;
+    }
+    .brew-bar code {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: #d6e6ff;
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+    .brew-bar code::-webkit-scrollbar { display: none; }
+    .brew-bar .prompt { color: var(--blue-bright); margin-right: 8px; user-select: none; }
+    .copy-btn {
+      flex-shrink: 0;
+      padding: 7px 12px;
+      border-radius: 9px;
+      background: var(--surface-strong);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.14); border-color: var(--border-strong); }
+    .copy-btn.copied { background: rgba(48, 209, 88, 0.2); border-color: rgba(48, 209, 88, 0.45); color: var(--green); }
+
+    /* Interactive macOS Showcase Mockup */
+    .showcase {
+      position: relative;
+      max-width: 980px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1fr 290px;
+      gap: 18px;
+      align-items: stretch;
+      text-align: left;
+    }
+    .mac-win {
+      border-radius: 20px;
+      background: linear-gradient(160deg, rgba(22, 27, 38, 0.92), rgba(10, 12, 18, 0.96));
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: 0 32px 90px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .win-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+      background: rgba(255, 255, 255, 0.025);
+    }
+    .traffic {
+      display: flex;
+      gap: 7px;
+    }
+    .traffic span { width: 11px; height: 11px; border-radius: 50%; }
+    .t-red { background: #ff5f57; }
+    .t-yel { background: #febc2e; }
+    .t-grn { background: #28c840; }
+    .mode-switch {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .mode-tab {
+      padding: 4px 12px;
+      border-radius: 999px;
+      color: var(--muted);
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      font: inherit;
+      transition: background 0.15s, color 0.15s;
+    }
+    .mode-tab.active {
+      background: var(--blue);
+      color: #fff;
+      box-shadow: 0 2px 10px rgba(10, 132, 255, 0.45);
+    }
+    .kbd-hint {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--subtle);
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.03);
+    }
+    .win-body {
+      padding: 20px;
+      display: grid;
+      grid-template-columns: 150px 1fr;
+      gap: 18px;
+      flex: 1;
+    }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      border-right: 1px solid rgba(255, 255, 255, 0.07);
+      padding-right: 14px;
+    }
+    .side-item {
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .side-item.active {
+      background: var(--blue-soft);
+      color: #fff;
+      font-weight: 600;
+    }
+    .main-pane {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .now-card {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 14px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, rgba(10, 132, 255, 0.16), rgba(90, 200, 250, 0.05));
+      border: 1px solid rgba(10, 132, 255, 0.24);
+    }
+    .art {
+      width: 64px;
+      height: 64px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #0a84ff, #5ac8fa 55%, #bf5af2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      flex-shrink: 0;
+      box-shadow: 0 10px 24px rgba(10, 132, 255, 0.35);
+    }
+    .track-meta h3 { margin: 0 0 2px; font-size: 15px; }
+    .track-meta p { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      font-size: 10.5px;
+      font-family: var(--mono);
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #d6e6ff;
+    }
+    .spectrum {
+      height: 54px;
+      display: flex;
+      align-items: flex-end;
+      gap: 5px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .spec-bar {
+      flex: 1;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #5ac8fa, #0a84ff);
+      animation: bounce 1.3s ease-in-out infinite alternate;
+    }
+    @keyframes bounce {
+      0% { height: 18%; opacity: 0.55; }
+      100% { height: 100%; opacity: 1; }
+    }
+    .win-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--muted);
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+    }
+
+    /* Menu bar Sonar card */
+    .menubar-card {
+      border-radius: 20px;
+      background: linear-gradient(180deg, rgba(20, 25, 36, 0.94), rgba(10, 12, 18, 0.96));
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: 0 32px 80px rgba(0, 0, 0, 0.55);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .mb-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .mb-pill {
+      font-size: 10.5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--blue-soft);
+      color: var(--blue-bright);
+    }
+    .sonar-wrap {
+      position: relative;
+      height: 132px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ring {
+      position: absolute;
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(10, 132, 255, 0.45);
+      animation: pulse 2.6s ease-out infinite;
+    }
+    .ring:nth-child(2) { animation-delay: 0.85s; }
+    .ring:nth-child(3) { animation-delay: 1.7s; }
+    @keyframes pulse {
+      0% { transform: scale(1); opacity: 0.7; }
+      100% { transform: scale(1.95); opacity: 0; }
+    }
+    .orb {
+      position: relative;
+      z-index: 2;
+      width: 66px;
+      height: 66px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 25%, #5ac8fa, #0a84ff 65%, #0055cc);
+      box-shadow: 0 10px 30px rgba(10, 132, 255, 0.55), inset 0 1px 2px rgba(255, 255, 255, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+    }
+    .orb span {
+      width: 3.5px;
+      background: #fff;
+      border-radius: 999px;
+      animation: bounce 0.9s ease-in-out infinite alternate;
+    }
+    .mb-meta {
+      text-align: center;
+    }
+    .mb-meta strong { display: block; font-size: 13.5px; margin-bottom: 3px; }
+    .mb-meta span { font-size: 11.5px; color: var(--muted); }
+    .mb-sources {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 11.5px;
+      text-align: center;
+    }
+    .mb-sources div { padding: 5px 6px; border-radius: 7px; color: var(--muted); }
+    .mb-sources .active { background: var(--surface-strong); color: var(--text); font-weight: 600; }
+
+    /* Sections */
+    section { padding: 72px 0; }
+    .sec-head {
+      max-width: 680px;
+      margin-bottom: 36px;
+    }
+    .eyebrow {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--blue-bright);
+      margin-bottom: 10px;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: clamp(28px, 4vw, 40px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.12;
+    }
+    .sec-head p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 16px;
+    }
+
+    /* Benchmark Card */
+    .bench-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+    }
+    .kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .tag {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+    .tag-green { background: rgba(48, 209, 88, 0.16); color: var(--green); }
+    .tag-orange { background: rgba(255, 159, 10, 0.16); color: var(--orange); }
+    .tag-red { background: rgba(255, 69, 58, 0.16); color: var(--red); }
+    .kpi-num {
+      font-size: 36px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-desc {
+      margin-top: 6px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .bench-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+    }
+    .bar-row { margin-bottom: 18px; }
+    .bar-row:last-of-type { margin-bottom: 0; }
+    .bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 7px;
+      font-size: 13.5px;
+    }
+    .bar-head .sub { color: var(--muted); font-size: 12px; margin-left: 8px; }
+    .bar-head .val { font-family: var(--mono); font-weight: 700; }
+    .track {
+      height: 30px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      overflow: hidden;
+      display: flex;
+    }
+    .seg {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      padding: 0 6px;
+    }
+    .s-app { background: var(--blue); }
+    .s-gpu { background: var(--purple); }
+    .s-web { background: var(--red); }
+    .s-wgpu { background: var(--orange); color: #111; }
+    .s-net { background: var(--teal); color: #05131f; }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 7px; }
+    .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+    /* Bento Features */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      transition: border-color 0.2s, transform 0.2s, background 0.2s;
+    }
+    .card:hover {
+      border-color: var(--border-strong);
+      background: rgba(255, 255, 255, 0.055);
+      transform: translateY(-2px);
+    }
+    .card.span-2 { grid-column: span 2; }
+    .card-ico {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: var(--blue-soft);
+      border: 1px solid rgba(10, 132, 255, 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 19px;
+      margin-bottom: 14px;
+    }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.58;
+    }
+    .mini-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 14px;
+    }
+    .mini-pills span {
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: #d6e6ff;
+    }
+
+    /* Comparison Table */
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      min-width: 680px;
+    }
+    th, td {
+      padding: 13px 16px;
+      text-align: left;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    th {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.03);
+    }
+    th.hl, td.hl {
+      background: rgba(10, 132, 255, 0.08);
+      color: var(--text);
+      font-weight: 600;
+    }
+    tr:last-child td { border-bottom: 0; }
+    .yes { color: var(--green); }
+    .part { color: var(--orange); }
+    .no { color: var(--subtle); }
+
+    /* Install grid */
+    .install-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 16px;
+    }
+    .code-box {
+      position: relative;
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: rgba(6, 7, 10, 0.85);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: #d6e6ff;
+      overflow-x: auto;
+      line-height: 1.7;
+    }
+    .code-box .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+    }
+    .sha {
+      margin-top: 12px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--subtle);
+      word-break: break-all;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 44px 0 60px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .foot-grid {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 24px;
+    }
+    footer a { color: #b8d8ff; text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+
+    @media (max-width: 900px) {
+      .showcase { grid-template-columns: 1fr; }
+      .bento { grid-template-columns: 1fr; }
+      .card.span-2 { grid-column: span 1; }
+      .bench-grid { grid-template-columns: 1fr; }
+      .install-grid { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 600px) {
+      .win-body { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+      .brew-bar { flex-direction: column; align-items: stretch; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient"></div>
+
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#">
+        <img src="/icon.png" alt="Sangeet" />
+        <span>Sangeet</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#benchmark">Memory</a>
+        <a href="#features">Features</a>
+        <a href="#compare">Compare</a>
+        <a href="#install">Install</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-glass btn-sm" href="https://github.com/Parajulibkrm/Sangeet" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="#install">Install v0.5.0</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <img class="hero-icon" src="/icon.png" alt="Sangeet App Icon" />
+        <div class="pill">
+          <span class="dot"></span>
+          <span>macOS 15.4+ &amp; Liquid Glass · Pure Swift 6 · Zero SPM Dependencies</span>
+        </div>
+        <h1>YouTube Music &amp; YouTube,<br />built truly native.</h1>
+        <p class="hero-sub">
+          One lightweight macOS app powered by <strong>SwiftUI + AVPlayer</strong> —
+          no Electron, no Chromium, no hidden WebView subprocesses. Just
+          <strong>~80 MB RAM</strong>, in-process 6-band EQ, 1080p native PiP,
+          ShazamKit song recognition, and an 11-command Raycast extension.
+        </p>
+
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href="https://github.com/Parajulibkrm/Sangeet/releases/latest" target="_blank" rel="noopener">
+            Download Sangeet v0.5.0 (.dmg)
+          </a>
+          <a class="btn btn-glass" href="#install">Homebrew Install</a>
+          <a class="btn btn-glass" href="#benchmark">See RAM Benchmark</a>
+        </div>
+
+        <div class="brew-bar">
+          <code><span class="prompt">$</span>brew tap Parajulibkrm/sangeet https://github.com/Parajulibkrm/Sangeet &amp;&amp; brew install --cask sangeet</code>
+          <button class="copy-btn" data-copy="brew tap Parajulibkrm/sangeet https://github.com/Parajulibkrm/Sangeet && brew install --cask sangeet">Copy</button>
+        </div>
+
+        <div class="showcase">
+          <div class="mac-win">
+            <div class="win-bar">
+              <div class="traffic">
+                <span class="t-red"></span><span class="t-yel"></span><span class="t-grn"></span>
+              </div>
+              <div class="mode-switch" role="tablist">
+                <button class="mode-tab active" data-mode="music">Music</button>
+                <button class="mode-tab" data-mode="youtube">YouTube</button>
+              </div>
+              <span class="kbd-hint">⌘⇧Y · ⌘K</span>
+            </div>
+
+            <div class="win-body">
+              <div class="sidebar">
+                <div class="side-item active" id="sb-1">Home</div>
+                <div class="side-item" id="sb-2">Explore</div>
+                <div class="side-item" id="sb-3">Library</div>
+                <div class="side-item" id="sb-4">Downloads</div>
+                <div class="side-item" id="sb-5">History</div>
+              </div>
+
+              <div class="main-pane">
+                <div class="now-card">
+                  <div class="art" id="preview-art">♫</div>
+                  <div class="track-meta">
+                    <h3 id="preview-title">Direct Native Audio · 256 kbps AAC</h3>
+                    <p id="preview-sub">AVQueuePlayer + MTAudioProcessingTap DSP · Zero WebKit</p>
+                    <div class="chips" id="preview-chips">
+                      <span class="chip">6-Band EQ</span>
+                      <span class="chip">-14 LUFS</span>
+                      <span class="chip">SponsorBlock</span>
+                      <span class="chip">AirPlay 2</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="spectrum" aria-hidden="true">
+                  <div class="spec-bar" style="animation-delay:.05s;animation-duration:.8s"></div>
+                  <div class="spec-bar" style="animation-delay:.20s;animation-duration:1.1s"></div>
+                  <div class="spec-bar" style="animation-delay:.10s;animation-duration:.95s"></div>
+                  <div class="spec-bar" style="animation-delay:.35s;animation-duration:.75s"></div>
+                  <div class="spec-bar" style="animation-delay:.15s;animation-duration:1.2s"></div>
+                  <div class="spec-bar" style="animation-delay:.40s;animation-duration:.85s"></div>
+                  <div class="spec-bar" style="animation-delay:.25s;animation-duration:1.05s"></div>
+                  <div class="spec-bar" style="animation-delay:.08s;animation-duration:.9s"></div>
+                  <div class="spec-bar" style="animation-delay:.30s;animation-duration:1.15s"></div>
+                  <div class="spec-bar" style="animation-delay:.18s;animation-duration:.78s"></div>
+                  <div class="spec-bar" style="animation-delay:.45s;animation-duration:1.0s"></div>
+                  <div class="spec-bar" style="animation-delay:.12s;animation-duration:.88s"></div>
+                  <div class="spec-bar" style="animation-delay:.28s;animation-duration:1.12s"></div>
+                  <div class="spec-bar" style="animation-delay:.02s;animation-duration:.92s"></div>
+                  <div class="spec-bar" style="animation-delay:.38s;animation-duration:.82s"></div>
+                  <div class="spec-bar" style="animation-delay:.22s;animation-duration:1.08s"></div>
+                </div>
+
+                <div class="win-footer">
+                  <span>16-band vDSP FFT Spectrum</span>
+                  <span style="font-family:var(--mono);color:#30d158">~80 MB · 1 process</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="menubar-card">
+            <div class="mb-head">
+              <span>Menu Bar Collector</span>
+              <span class="mb-pill">ShazamKit</span>
+            </div>
+            <div class="sonar-wrap">
+              <div class="ring"></div>
+              <div class="ring"></div>
+              <div class="ring"></div>
+              <div class="orb">
+                <span style="height:12px;animation-delay:.0s"></span>
+                <span style="height:22px;animation-delay:.15s"></span>
+                <span style="height:28px;animation-delay:.3s"></span>
+                <span style="height:18px;animation-delay:.45s"></span>
+                <span style="height:11px;animation-delay:.6s"></span>
+              </div>
+            </div>
+            <div class="mb-meta">
+              <strong>Identify Any Song Instantly</strong>
+              <span>Works via Mic or Mac System Audio — even with headphones.</span>
+            </div>
+            <div class="mb-sources">
+              <div>Mic</div>
+              <div class="active">Mac Audio</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmark">
+      <div class="container">
+        <div class="sec-head">
+          <span class="eyebrow">Measured Memory Benchmark</span>
+          <h2>Up to 9× lighter than WebView players.</h2>
+          <p>
+            Measured live on Apple Silicon macOS with Apple's <code>footprint</code> tool
+            (<code>phys_footprint</code> — the exact physical memory metric shown in Activity Monitor)
+            after launching each app and playing a song.
+          </p>
+        </div>
+
+        <div class="bench-grid">
+          <div class="kpi">
+            <div class="kpi-top"><span>Sangeet</span><span class="tag tag-green">1.0×</span></div>
+            <div class="kpi-num">~80 MB</div>
+            <div class="kpi-desc">1 process · 0 WebKit subprocesses · SwiftUI + AVPlayer</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span>ytm-rs</span><span class="tag tag-orange">~3.5×</span></div>
+            <div class="kpi-num">278 MB</div>
+            <div class="kpi-desc">1 process · Peak 499 MB · 179 MB GPU/IOSurface textures</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-top"><span>Kaset</span><span class="tag tag-red">~9.0×</span></div>
+            <div class="kpi-num">733 MB</div>
+            <div class="kpi-desc">6 processes · 613 MB across 3 WebKit XPC helpers</div>
+          </div>
+        </div>
+
+        <div class="bench-card">
+          <div class="bar-row">
+            <div class="bar-head">
+              <div><strong>Sangeet</strong><span class="sub">1 process · native SwiftUI + AVQueuePlayer</span></div>
+              <span class="val" style="color:var(--green)">~80 MB</span>
+            </div>
+            <div class="track">
+              <div class="seg s-app" style="width:10.9%">~80 MB</div>
+            </div>
+          </div>
+
+          <div class="bar-row">
+            <div class="bar-head">
+              <div><strong>ytm-rs</strong><span class="sub">1 process · Rust + custom GPU renderer</span></div>
+              <span class="val">278 MB</span>
+            </div>
+            <div class="track">
+              <div class="seg s-app" style="width:13.5%">99 MB</div>
+              <div class="seg s-gpu" style="width:24.4%">179 MB GPU</div>
+            </div>
+          </div>
+
+          <div class="bar-row">
+            <div class="bar-head">
+              <div><strong>Kaset</strong><span class="sub">6 processes · SwiftUI + 3 WebKit XPC + 2 Audio helpers</span></div>
+              <span class="val" style="color:var(--red)">733 MB</span>
+            </div>
+            <div class="track">
+              <div class="seg s-app" style="width:15.5%">114 MB</div>
+              <div class="seg s-web" style="width:65.1%">477 MB WebKit.WebContent</div>
+              <div class="seg s-wgpu" style="width:15.5%">114</div>
+              <div class="seg s-net" style="width:3.9%"></div>
+            </div>
+          </div>
+
+          <div class="legend">
+            <span><i class="s-app"></i>Main App / Heap</span>
+            <span><i class="s-gpu"></i>App GPU / IOSurface</span>
+            <span><i class="s-web"></i>WebKit.WebContent</span>
+            <span><i class="s-wgpu"></i>WebKit.GPU</span>
+            <span><i class="s-net"></i>WebKit.Networking (22 MB) + Audio Helpers (6 MB)</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="sec-head">
+          <span class="eyebrow">Built for Power Listeners</span>
+          <h2>Everything you wish the web player had — native.</h2>
+          <p>
+            Zero third-party SwiftPM dependencies. Every audio filter, lyric pill, video player,
+            and shortcut runs directly on Apple frameworks.
+          </p>
+        </div>
+
+        <div class="bento">
+          <div class="card span-2">
+            <div class="card-ico">🎬</div>
+            <h3>Dual YouTube Music + YouTube Player (<code style="font-family:var(--mono);font-size:14px">⌘⇧Y</code>)</h3>
+            <p>
+              Flip instantly between YouTube Music and full regular YouTube in the same window.
+              Watch adaptive 1080p HLS video on native <code>AVPlayer</code> with macOS Picture-in-Picture,
+              Audio-Only bandwidth saver, multi-language BCP-47 dub switching, captions, chapters,
+              storyboard scrubbing, Shorts, comments, and Ask Gemini.
+            </p>
+            <div class="mini-pills">
+              <span>1080p HLS AVPlayer</span>
+              <span>Native macOS PiP</span>
+              <span>Audio-Only Mode</span>
+              <span>YouTube SponsorBlock</span>
+              <span>Ask Gemini</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-ico">🎛️</div>
+            <h3>In-Process Audio DSP</h3>
+            <p>
+              6-band biquad EQ, −14 LUFS loudness normalization, tanh soft limiter, crossfade,
+              0.5×–2.0× speed, and live 16-band <code>vDSP</code> spectrum via <code>MTAudioProcessingTap</code>
+              — zero TCC audio-capture prompt.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-ico">🎙️</div>
+            <h3>3-Tier Song Collector</h3>
+            <p>
+              Identify music from your Microphone or Mac System Audio (works with headphones) via
+              Apple <strong>ShazamKit</strong> → pure-Swift <code>vDSP</code> → AudD fallback.
+              Play, save, or export collected songs straight into a YouTube Music playlist.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-ico">⚡️</div>
+            <h3>11-Command Raycast Extension</h3>
+            <p>
+              Search YouTube Music &amp; YouTube directly inside Raycast, trigger headless background
+              Identify &amp; Play or Mac Audio detection without opening Sangeet, and control playback
+              from anywhere.
+            </p>
+          </div>
+
+          <div class="card">
+            <div class="card-ico">💾</div>
+            <h3>Offline Downloads &amp; LRU Cache</h3>
+            <p>
+              Save tracks permanently for offline playback, backed by a bounded automatic LRU cache
+              so recently played tracks replay instantaneously with zero network traffic.
+            </p>
+          </div>
+
+          <div class="card span-2">
+            <div class="card-ico">✨</div>
+            <h3>Power-User macOS Craft</h3>
+            <p>
+              Fuzzy <strong>⌘K Quick Command Palette</strong>, translucent <strong>Floating Synced Lyrics</strong> pill,
+              customizable <strong>Discord Rich Presence</strong> with a live card preview,
+              privacy-preserving hash-prefix <strong>SponsorBlock</strong>, <strong>headphone-disconnect auto-pause</strong>,
+              global Carbon media hotkeys, AirPlay 2, Apple Shortcuts (<code>AppIntents</code>),
+              AppleScript, Last.fm scrobbling, and native GitHub Releases update checks.
+            </p>
+            <div class="mini-pills">
+              <span>⌘K Palette</span>
+              <span>Floating Lyrics Pill</span>
+              <span>Discord RPC Customizer</span>
+              <span>Headphone Auto-Pause</span>
+              <span>Apple Shortcuts</span>
+              <span>Last.fm</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-ico">🔒</div>
+            <h3>Private by Architecture</h3>
+            <p>
+              No telemetry, no analytics. Google cookies live in your macOS Keychain, the sign-in
+              WebView is <code>.nonPersistent()</code> and destroyed after login, and SponsorBlock
+              only sends a 2-byte SHA-256 hash prefix.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="compare">
+      <div class="container">
+        <div class="sec-head">
+          <span class="eyebrow">Feature Parity</span>
+          <h2>How Sangeet compares.</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Feature</th>
+                <th class="hl">Sangeet</th>
+                <th>Kaset</th>
+                <th>ytm-rs</th>
+                <th>Browser</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Measured RAM (active playback)</td>
+                <td class="hl">~80 MB (1 proc)</td>
+                <td>733 MB (6 procs)</td>
+                <td>278 MB (1 proc)</td>
+                <td>400–800+ MB</td>
+              </tr>
+              <tr>
+                <td>Persistent WebView / Chromium</td>
+                <td class="hl"><span class="yes">●</span> None</td>
+                <td><span class="no">●</span> 3 WebKit XPC procs</td>
+                <td><span class="yes">●</span> None</td>
+                <td><span class="no">●</span> Full browser</td>
+              </tr>
+              <tr>
+                <td>YouTube Music + Regular YouTube</td>
+                <td class="hl"><span class="yes">●</span> Both (⌘⇧Y, 1080p HLS)</td>
+                <td><span class="no">○</span> Music-focused</td>
+                <td><span class="no">○</span> Music-focused</td>
+                <td><span class="yes">●</span> Web tabs</td>
+              </tr>
+              <tr>
+                <td>Native macOS PiP &amp; Audio-Only Video</td>
+                <td class="hl"><span class="yes">●</span> AVPictureInPicture</td>
+                <td><span class="no">○</span></td>
+                <td><span class="no">○</span></td>
+                <td><span class="part">◐</span> Browser PiP</td>
+              </tr>
+              <tr>
+                <td>In-process EQ + −14 LUFS + Spectrum</td>
+                <td class="hl"><span class="yes">●</span> 6-band + 16-band FFT</td>
+                <td><span class="part">◐</span> ProcessTap (TCC)</td>
+                <td><span class="no">○</span></td>
+                <td><span class="no">○</span></td>
+              </tr>
+              <tr>
+                <td>Offline Downloads + LRU Track Cache</td>
+                <td class="hl"><span class="yes">●</span> Both</td>
+                <td><span class="part">◐</span></td>
+                <td><span class="part">◐</span></td>
+                <td><span class="part">◐</span> Premium only</td>
+              </tr>
+              <tr>
+                <td>Song Recognition (Mic &amp; Mac Audio)</td>
+                <td class="hl"><span class="yes">●</span> 3-tier + Menu Bar Collector</td>
+                <td><span class="no">○</span></td>
+                <td><span class="part">◐</span></td>
+                <td><span class="no">○</span></td>
+              </tr>
+              <tr>
+                <td>Raycast Extension (Inline Search)</td>
+                <td class="hl"><span class="yes">●</span> 11 commands</td>
+                <td><span class="part">◐</span> kaset-control</td>
+                <td><span class="no">○</span></td>
+                <td><span class="no">○</span></td>
+              </tr>
+              <tr>
+                <td>Discord RPC Customizer + Preview</td>
+                <td class="hl"><span class="yes">●</span> Full + live preview</td>
+                <td><span class="part">◐</span></td>
+                <td><span class="yes">●</span> Rich controls</td>
+                <td><span class="no">○</span></td>
+              </tr>
+              <tr>
+                <td>SponsorBlock, ⌘K Palette, Floating Lyrics</td>
+                <td class="hl"><span class="yes">●</span> All built-in</td>
+                <td><span class="no">○</span></td>
+                <td><span class="part">◐</span> Palette</td>
+                <td><span class="part">◐</span> Extensions</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="container">
+        <div class="sec-head">
+          <span class="eyebrow">Get Sangeet</span>
+          <h2>Install in seconds via Homebrew or DMG.</h2>
+          <p>Requires macOS 15.4+ (Sequoia) or macOS 26+ (Tahoe with Liquid Glass).</p>
+        </div>
+
+        <div class="install-grid">
+          <div class="card">
+            <div class="card-ico">🍺</div>
+            <h3>Homebrew Cask (Recommended)</h3>
+            <p>Tap the repository and install Sangeet directly into <code>/Applications</code>:</p>
+            <div class="code-box">
+              <button class="copy-btn" data-copy="brew tap Parajulibkrm/sangeet https://github.com/Parajulibkrm/Sangeet && brew install --cask sangeet">Copy</button>
+              brew tap Parajulibkrm/sangeet https://github.com/Parajulibkrm/Sangeet<br />
+              brew install --cask sangeet
+            </div>
+            <p style="margin-top:14px;font-size:13px">Upgrade or cleanly remove anytime:</p>
+            <div class="code-box" style="margin-top:8px">
+              brew upgrade --cask sangeet<br />
+              brew uninstall --cask --zap sangeet
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-ico">📦</div>
+            <h3>Direct DMG &amp; Raycast Extension</h3>
+            <p>Download the signed macOS disk image from GitHub Releases or build from source with Swift 6.2.</p>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:16px">
+              <a class="btn btn-primary btn-sm" href="https://github.com/Parajulibkrm/Sangeet/releases/latest" target="_blank" rel="noopener">Download v0.5.0 DMG (9.5 MB)</a>
+              <a class="btn btn-glass btn-sm" href="https://github.com/Parajulibkrm/Sangeet" target="_blank" rel="noopener">View Source</a>
+            </div>
+            <div class="sha">
+              SHA-256 (v0.5.0): e0db7659aaf4ecb8b22bcf7dd04b9f60f8140e6a39e7a3a3f59d46e2687e7a7e
+            </div>
+            <p style="margin-top:16px;font-size:13px">Load the 11-command Raycast extension:</p>
+            <div class="code-box" style="margin-top:8px">
+              cd raycast-extension &amp;&amp; npm install &amp;&amp; npm run dev
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-grid">
+      <div>
+        <strong style="color:var(--text)">Sangeet</strong> · MIT License · Built by
+        <a href="https://github.com/Parajulibkrm" target="_blank" rel="noopener">Bikram Parajuli</a><br />
+        <span style="font-size:12px;color:var(--subtle)">
+          Not affiliated with YouTube or Google. Built on the shoulders of
+          <a href="https://github.com/sozercan/kaset" target="_blank" rel="noopener">Kaset</a>,
+          <a href="https://github.com/grapedjuice/ytm-rs" target="_blank" rel="noopener">ytm-rs</a>,
+          <a href="https://github.com/yt-dlp/ejs" target="_blank" rel="noopener">yt-dlp/ejs</a>,
+          <a href="https://sponsor.ajay.app" target="_blank" rel="noopener">SponsorBlock</a>, and
+          <a href="https://github.com/marin-m/SongRec" target="_blank" rel="noopener">SongRec</a>.
+        </span>
+      </div>
+      <div style="display:flex;gap:18px;align-items:center">
+        <a href="https://github.com/Parajulibkrm/Sangeet" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/Parajulibkrm/Sangeet/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/Parajulibkrm/Sangeet/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy");
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          const orig = btn.textContent;
+          btn.textContent = "Copied!";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = orig;
+            btn.classList.remove("copied");
+          }, 1600);
+        } catch (_) {}
+      });
+    });
+
+    const modes = {
+      music: {
+        sidebar: ["Home", "Explore", "Library", "Downloads", "History"],
+        art: "♫",
+        title: "Direct Native Audio · 256 kbps AAC",
+        sub: "AVQueuePlayer + MTAudioProcessingTap DSP · Zero WebKit",
+        chips: ["6-Band EQ", "-14 LUFS", "SponsorBlock", "AirPlay 2"]
+      },
+      youtube: {
+        sidebar: ["Home", "Subscriptions", "Shorts", "Watch Later", "History"],
+        art: "▶",
+        title: "Native 1080p HLS Video · AVPlayer",
+        sub: "Picture-in-Picture, Audio-Only mode, captions &amp; Ask Gemini",
+        chips: ["1080p HLS", "Native PiP", "Audio-Only", "BCP-47 Audio"]
+      }
+    };
+
+    document.querySelectorAll(".mode-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".mode-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        const m = modes[tab.dataset.mode];
+        if (!m) return;
+        m.sidebar.forEach((label, i) => {
+          const el = document.getElementById("sb-" + (i + 1));
+          if (el) el.textContent = label;
+        });
+        document.getElementById("preview-art").textContent = m.art;
+        document.getElementById("preview-title").textContent = m.title;
+        document.getElementById("preview-sub").innerHTML = m.sub;
+        document.getElementById("preview-chips").innerHTML = m.chips.map((c) => `<span class="chip">${c}</span>`).join("");
+      });
+    });
+  </script>
+</body>
+</html>

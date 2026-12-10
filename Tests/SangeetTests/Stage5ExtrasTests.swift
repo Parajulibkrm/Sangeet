@@ -648,15 +648,15 @@ struct Stage5ExtrasTests {
           "tag_name": "v0.6.0",
           "name": "Sangeet 0.6.0",
           "body": "New features and fixes.",
-          "html_url": "https://github.com/bikramparajuli/sangeet/releases/tag/v0.6.0",
+          "html_url": "https://github.com/Parajulibkrm/Sangeet/releases/tag/v0.6.0",
           "assets": [
             {
               "name": "Sangeet.zip",
-              "browser_download_url": "https://github.com/bikramparajuli/sangeet/releases/download/v0.6.0/Sangeet.zip"
+              "browser_download_url": "https://github.com/Parajulibkrm/Sangeet/releases/download/v0.6.0/Sangeet.zip"
             },
             {
               "name": "Sangeet.dmg",
-              "browser_download_url": "https://github.com/bikramparajuli/sangeet/releases/download/v0.6.0/Sangeet.dmg"
+              "browser_download_url": "https://github.com/Parajulibkrm/Sangeet/releases/download/v0.6.0/Sangeet.dmg"
             }
           ]
         }
@@ -666,8 +666,8 @@ struct Stage5ExtrasTests {
         #expect(info.tagName == "v0.6.0")
         #expect(info.title == "Sangeet 0.6.0")
         #expect(info.notes == "New features and fixes.")
-        #expect(info.releasePageURL.absoluteString == "https://github.com/bikramparajuli/sangeet/releases/tag/v0.6.0")
-        #expect(info.dmgDownloadURL?.absoluteString == "https://github.com/bikramparajuli/sangeet/releases/download/v0.6.0/Sangeet.dmg")
+        #expect(info.releasePageURL.absoluteString == "https://github.com/Parajulibkrm/Sangeet/releases/tag/v0.6.0")
+        #expect(info.dmgDownloadURL?.absoluteString == "https://github.com/Parajulibkrm/Sangeet/releases/download/v0.6.0/Sangeet.dmg")
     }
 
     @Test

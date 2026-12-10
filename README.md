@@ -12,6 +12,7 @@
 [![Zero SPM Dependencies](https://img.shields.io/static/v1?label=dependencies&message=zero%20SPM&style=flat-square&color=brightgreen)](#architecture)
 [![RAM ~80 MB](https://img.shields.io/static/v1?label=RAM&message=~80%20MB&style=flat-square&color=success)](#memory-benchmark)
 [![License MIT](https://img.shields.io/static/v1?label=License&message=MIT&style=flat-square&color=lightgrey)](LICENSE)
+[![Website sangeet.bikram.io](https://img.shields.io/static/v1?label=website&message=sangeet.bikram.io&style=flat-square&color=0a84ff)](https://sangeet.bikram.io)
 [![Version 0.5.0](https://img.shields.io/static/v1?label=version&message=0.5.0&style=flat-square&color=blue)](CHANGELOG.md)
 
 </div>
@@ -153,18 +154,39 @@ local testing at the time of writing — check upstream for the latest state.
 ### Requirements
 
 - **macOS 15.4+** (Sequoia); Liquid Glass enhancements on **macOS 26+**
-- **Xcode / Swift 6.2+** to build from source
+- **Xcode / Swift 6.2+** (only if building from source)
 - Optional: Node.js 22+ for the Raycast extension; a Developer ID / provisioning profile for
   ShazamKit (see below)
 
-### DMG / local install
+### Homebrew (recommended)
+
+This repository doubles as a Homebrew tap via [`Casks/sangeet.rb`](Casks/sangeet.rb):
 
 ```bash
-# Build, install to /Applications (also clears quarantine for local builds)
+brew tap Parajulibkrm/sangeet https://github.com/Parajulibkrm/Sangeet
+brew install --cask sangeet
+```
+
+Upgrade or completely uninstall later:
+
+```bash
+brew upgrade --cask sangeet
+brew uninstall --cask --zap sangeet
+```
+
+> If a release build is not yet Apple-notarized and macOS Gatekeeper blocks first launch, run
+> `xattr -cr /Applications/Sangeet.app` or install with `--no-quarantine`.
+
+### DMG / building from source
+
+Download the latest `Sangeet-<version>.dmg` from [GitHub Releases](https://github.com/Parajulibkrm/Sangeet/releases), or build and install locally:
+
+```bash
+# Build and install to /Applications (also clears quarantine for local builds)
 ./Scripts/install.sh
 
-# Or build a distributable DMG -> dist/Sangeet-<version>.dmg (prints SHA-256)
-./Scripts/build-dmg.sh
+# Build a distributable DMG -> dist/Sangeet-<version>.dmg and sync Casks/sangeet.rb
+./Scripts/build-dmg.sh --update-cask
 ```
 
 For a plain debug/CI build instead of an app bundle:
@@ -173,13 +195,6 @@ For a plain debug/CI build instead of an app bundle:
 swift build          # debug build
 swift test           # unit + integration tests
 ```
-
-### Homebrew Cask
-
-[`Casks/sangeet.rb`](Casks/sangeet.rb) installs `Sangeet.app` from a release DMG
-(`depends_on macos: ">= :sequoia"`). When publishing a release, point the cask's `url` at the
-hosted DMG and fill in `sha256` with the checksum printed by `./Scripts/build-dmg.sh`
-(the in-repo cask currently uses `sha256 :no_check`).
 
 ### Raycast
 

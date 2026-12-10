@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build DMG & Publish GitHub Release
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_PATH="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)"
+          if [ -n "$XCODE_PATH" ]; then
+            sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -a
+          source version.env
+          set +a
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [[ "$TAG_NAME" == v* ]]; then
+            VERSION="${TAG_NAME#v}"
+          else
+            VERSION="${MARKETING_VERSION}"
+            TAG_NAME="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release DMG
+        env:
+          SIGN_IDENTITY: "-"
+        run: |
+          ./Scripts/build-dmg.sh --update-cask
+          DMG="dist/Sangeet-${{ steps.version.outputs.version }}.dmg"
+          shasum -a 256 "$DMG" > "${DMG}.sha256"
+          cat "${DMG}.sha256"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          VER="${{ steps.version.outputs.version }}"
+          DMG="dist/Sangeet-${VER}.dmg"
+          SHA_FILE="${DMG}.sha256"
+          SHA="$(awk '{print $1}' "$SHA_FILE")"
+
+          gh release create "$TAG" "$DMG" "$SHA_FILE" \
+            --title "Sangeet ${TAG}" \
+            --generate-notes \
+            --notes "### Homebrew Install / Upgrade
+
+          \`\`\`bash
+          brew tap Parajulibkrm/sangeet https://github.com/Parajulibkrm/Sangeet
+          brew install --cask sangeet
+          \`\`\`
+
+          **DMG SHA-256:** \`${SHA}\`"

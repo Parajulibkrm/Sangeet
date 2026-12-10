@@ -15,7 +15,7 @@ struct AppReleaseInfo: Equatable, Sendable {
 @Observable
 final class UpdateCheckService {
     static let shared = UpdateCheckService()
-    static let defaultRepository = "bikramparajuli/sangeet"
+    static let defaultRepository = "Parajulibkrm/Sangeet"
 
     enum Status: Equatable {
         case idle

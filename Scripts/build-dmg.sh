@@ -38,3 +38,7 @@ DMG_SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
 echo "Created: $DMG_PATH"
 echo "Size: $DMG_SIZE_HUMAN ($DMG_SIZE_BYTES bytes)"
 echo "SHA-256: $DMG_SHA256"
+
+if [[ "${1:-}" == "--update-cask" ]]; then
+    "$ROOT_DIR/Scripts/update-cask.sh" "$MARKETING_VERSION" "$DMG_SHA256"
+fi
