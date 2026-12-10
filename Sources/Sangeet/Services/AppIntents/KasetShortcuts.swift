@@ -82,5 +82,23 @@ struct KasetShortcuts: AppShortcutsProvider {
             shortTitle: "Now Playing",
             systemImageName: "waveform"
         )
+        AppShortcut(
+            intent: IdentifySongIntent(),
+            phrases: [
+                "Identify a song in \(.applicationName)",
+                "Identify the song playing nearby in \(.applicationName)",
+            ],
+            shortTitle: "Identify Song",
+            systemImageName: "mic.fill"
+        )
+        AppShortcut(
+            intent: IdentifyAndPlaySongIntent(),
+            phrases: [
+                "Identify and play a song in \(.applicationName)",
+                "Identify a song and play it in \(.applicationName)",
+            ],
+            shortTitle: "Identify & Play",
+            systemImageName: "music.mic"
+        )
     }
 }

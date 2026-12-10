@@ -1,0 +1,110 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "sangeet",
+  "title": "Sangeet",
+  "description": "Search YouTube Music & YouTube, identify songs, and control playback in Sangeet.",
+  "icon": "icon.png",
+  "author": "bikram",
+  "categories": [
+    "Media"
+  ],
+  "license": "MIT",
+  "platforms": [
+    "macOS"
+  ],
+  "commands": [
+    {
+      "name": "search-music",
+      "title": "Search Music",
+      "subtitle": "Sangeet",
+      "description": "Search songs and videos on YouTube Music and play them in Sangeet",
+      "mode": "view"
+    },
+    {
+      "name": "search-youtube",
+      "title": "Search YouTube",
+      "subtitle": "Sangeet",
+      "description": "Search YouTube videos and watch them in Sangeet",
+      "mode": "view"
+    },
+    {
+      "name": "identify-song",
+      "title": "Identify Song",
+      "subtitle": "Sangeet",
+      "description": "Listen in the background without opening Sangeet and collect the matched song",
+      "mode": "no-view"
+    },
+    {
+      "name": "identify-and-play",
+      "title": "Identify & Play Song",
+      "subtitle": "Sangeet",
+      "description": "Listen in the background and automatically play the identified song in Sangeet",
+      "mode": "no-view"
+    },
+    {
+      "name": "identify-mac-audio",
+      "title": "Identify Mac Audio",
+      "subtitle": "Sangeet",
+      "description": "Identify music playing on your Mac (works with headphones) and auto-play in Sangeet",
+      "mode": "no-view"
+    },
+    {
+      "name": "voice-search",
+      "title": "Voice Search",
+      "subtitle": "Sangeet",
+      "description": "Open Voice Search in Sangeet",
+      "mode": "no-view"
+    },
+    {
+      "name": "now-playing",
+      "title": "Now Playing",
+      "subtitle": "Sangeet",
+      "description": "Show currently playing track and quick controls in Sangeet",
+      "mode": "view"
+    },
+    {
+      "name": "play-pause",
+      "title": "Play/Pause",
+      "subtitle": "Sangeet",
+      "description": "Toggle playback in Sangeet",
+      "mode": "no-view"
+    },
+    {
+      "name": "next-track",
+      "title": "Next Track",
+      "subtitle": "Sangeet",
+      "description": "Skip to the next track in Sangeet",
+      "mode": "no-view"
+    },
+    {
+      "name": "previous-track",
+      "title": "Previous Track",
+      "subtitle": "Sangeet",
+      "description": "Go back to the previous track in Sangeet",
+      "mode": "no-view"
+    },
+    {
+      "name": "like-track",
+      "title": "Like Track",
+      "subtitle": "Sangeet",
+      "description": "Toggle like on the current track in Sangeet",
+      "mode": "no-view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^1.93.0",
+    "@raycast/utils": "^2.3.3",
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "^2.2.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.0"
+  },
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "lint": "ray lint"
+  }
+}

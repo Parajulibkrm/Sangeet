@@ -5,6 +5,6 @@
 # @raycast.mode silent
 # @raycast.packageName Sangeet
 # @raycast.icon 🎵
-# @raycast.description Start listening to identify a song playing nearby in Sangeet.
+# @raycast.description Identify a song in the background without opening Sangeet.
 
 open "sangeet://identify"

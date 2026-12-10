@@ -9,8 +9,12 @@ Script Commands that control Sangeet playback over AppleScript.
 - **Play/Pause**, **Next Track**, **Previous Track** — playback control
 - **Like Current Track** — like/unlike the current track
 - **Now Playing** — inline `▶ Title — Artist` (or `Not Playing`)
-- **Identify Song** — start listening to identify a song playing nearby in Sangeet
+- **Identify Song** — identify a song in the background without opening Sangeet
+- **Identify & Play Song** — listen in the background and automatically play the matched song in Sangeet
+- **Identify Mac Audio** — identify music playing on your Mac (works with headphones) and auto-play in Sangeet
 - **Voice Search** — open Voice Search in Sangeet to search by speaking
+- **Search Music** — search YouTube Music directly from Raycast (optional query argument)
+- **Search YouTube** — search YouTube videos directly from Raycast (optional query argument)
 Sangeet must be installed for the AppleScript commands to work.
 
 Tip: pin Play/Pause and Now Playing as Raycast favourites or
