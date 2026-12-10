@@ -339,6 +339,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             try await self.waitUntilReady(item)
             guard !Task.isCancelled, self.currentLoad?.token == token else { return }
 
+            self.applyPlaybackEndTime(to: item, stream: stream)
             self.activate(item: item, load: load, stream: stream, resumeAt: resumeAt)
         } catch {
             guard !Task.isCancelled, self.currentLoad?.token == token else { return }
@@ -434,6 +435,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
                 self.avPlayer.remove(old.item)
             }
             self.stagedNext = StagedItem(videoId: videoId, item: item, stream: stream)
+            self.applyPlaybackEndTime(to: item, stream: stream)
             self.avPlayer.insert(item, after: currentItem)
             self.emit(.injection(videoId: videoId, confirmed: true, sourceNotReady: false))
         } catch {
@@ -566,6 +568,8 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         }
         if let cached = await LocalTrackCache.shared.cachedTrack(for: videoId) {
             let codecLabel = cached.codecLabel.map { "Cached · \($0)" } ?? "Cached"
+            let fallbackDuration = cached.durationSeconds
+                ?? self.knownQueueDuration(for: videoId)
             return ResolvedStream(
                 videoId: videoId,
                 audioURL: cached.fileURL,
@@ -573,7 +577,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
                 isHLS: false,
                 userAgent: "",
                 headers: [:],
-                durationSeconds: nil,
+                durationSeconds: fallbackDuration,
                 loudnessDB: cached.loudnessDB,
                 source: .visionOS,
                 tracking: nil,
@@ -733,8 +737,38 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         return seconds.isFinite ? max(0, seconds) : 0
     }
 
+    private func knownQueueDuration(for videoId: String) -> TimeInterval? {
+        if let track = PlayerService.shared?.currentTrack, track.videoId == videoId, let duration = track.duration, duration > 0 {
+            return duration
+        }
+        if let queued = PlayerService.shared?.queue.first(where: { $0.videoId == videoId }), let duration = queued.duration, duration > 0 {
+            return duration
+        }
+        return nil
+    }
+
+    private func resolvedDuration(for stream: ResolvedStream) -> TimeInterval? {
+        if let duration = stream.durationSeconds, duration > 0 {
+            return duration
+        }
+        return self.knownQueueDuration(for: stream.videoId)
+    }
+
+    /// YouTube's `ftypdash` AAC-LC containers frequently report 2× the true audio
+    /// duration in `AVPlayerItem.duration`, causing `AVQueuePlayer` to flush audio
+    /// at the real end while its clock keeps ticking through silence forever.
+    /// Setting `forwardPlaybackEndTime` clamps the item's end cleanly to its real
+    /// duration so `AVQueuePlayer` fires `didPlayToEndTime` and advances gaplessly.
+    private func applyPlaybackEndTime(to item: AVPlayerItem, stream: ResolvedStream) {
+        guard !stream.isHLS, let realDuration = self.resolvedDuration(for: stream), realDuration > 0 else { return }
+        let rawDuration = CMTimeGetSeconds(item.duration)
+        if !rawDuration.isFinite || rawDuration <= 0 || rawDuration > realDuration + 0.5 {
+            item.forwardPlaybackEndTime = CMTime(seconds: realDuration + 0.2, preferredTimescale: 600)
+        }
+    }
+
     private func durationSeconds() -> TimeInterval {
-        if let duration = self.currentStream?.durationSeconds, duration > 0 {
+        if let stream = self.currentStream, let duration = self.resolvedDuration(for: stream) {
             return duration
         }
         if let item = self.avPlayer.currentItem {
@@ -850,6 +884,29 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             self.lastPosition = position
         }
 
+        // Guard against ftypdash / AudioQueue end-of-stream where AVQueuePlayer's
+        // clock reaches or passes the track's true duration without firing `ended`.
+        if !self.isLoadInFlight, !self.isRecovering, self.avPlayer.rate > 0,
+           let load = self.currentLoad, let stream = self.currentStream,
+           let realDuration = self.resolvedDuration(for: stream), realDuration > 5,
+           position >= realDuration - 0.15
+        {
+            if let staged = self.stagedNext {
+                if staged.item !== self.avPlayer.currentItem {
+                    self.avPlayer.advanceToNextItem()
+                }
+                self.handleCurrentItemChange()
+            } else if self.observedCurrentItem != nil {
+                self.avPlayer.pause()
+                self.observedCurrentItem = nil
+                self.lastPosition = realDuration
+                self.reportWatchtimeNow()
+                self.stopReporting(videoId: stream.videoId)
+                self.emit(.ended(token: load.token, videoId: stream.videoId))
+            }
+            return
+        }
+
         if SettingsManager.shared.sponsorBlockEnabled, self.avPlayer.rate > 0, !self.sponsorBlockSegments.isEmpty,
            let segment = self.sponsorBlockSegments.first(where: { !self.skippedSegmentUUIDs.contains($0.uuid) && $0.contains(position) })
         {
@@ -913,6 +970,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         )
         self.currentStream = staged.stream
         self.lastResolvedStream = staged.stream
+        self.applyPlaybackEndTime(to: item, stream: staged.stream)
         AudioDSPState.shared.setLoudnessDB(staged.stream.loudnessDB)
         self.resetSponsorBlockState()
         PlayerService.shared?.currentStreamDescription = staged.stream.qualityDescription
@@ -937,6 +995,29 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         let position = self.currentSeconds()
         if position > 0 {
             self.lastPosition = position
+        }
+
+        // Guard against ftypdash / AudioQueue end-of-stream where AVQueuePlayer's
+        // clock reaches or passes the track's true duration without firing `ended`.
+        if !self.isLoadInFlight, !self.isRecovering, self.avPlayer.rate > 0,
+           let load = self.currentLoad, let stream = self.currentStream,
+           let realDuration = self.resolvedDuration(for: stream), realDuration > 5,
+           position >= realDuration - 0.15
+        {
+            if let staged = self.stagedNext {
+                if staged.item !== self.avPlayer.currentItem {
+                    self.avPlayer.advanceToNextItem()
+                }
+                self.handleCurrentItemChange()
+            } else if self.observedCurrentItem != nil {
+                self.avPlayer.pause()
+                self.observedCurrentItem = nil
+                self.lastPosition = realDuration
+                self.reportWatchtimeNow()
+                self.stopReporting(videoId: stream.videoId)
+                self.emit(.ended(token: load.token, videoId: stream.videoId))
+            }
+            return
         }
         if let error = item.error {
             DiagnosticsLogger.player.warning("NativeMusicPlayer: item failed: \(String(describing: error))")

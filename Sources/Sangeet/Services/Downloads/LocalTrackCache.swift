@@ -6,6 +6,23 @@ struct CachedTrackInfo: Sendable, Equatable {
     let codecLabel: String?
     let loudnessDB: Float?
     let fileSizeBytes: Int64
+    let durationSeconds: TimeInterval?
+
+    init(
+        fileURL: URL,
+        bitrateKbps: Int?,
+        codecLabel: String?,
+        loudnessDB: Float?,
+        fileSizeBytes: Int64,
+        durationSeconds: TimeInterval? = nil
+    ) {
+        self.fileURL = fileURL
+        self.bitrateKbps = bitrateKbps
+        self.codecLabel = codecLabel
+        self.loudnessDB = loudnessDB
+        self.fileSizeBytes = fileSizeBytes
+        self.durationSeconds = durationSeconds
+    }
 }
 
 /// Bounded LRU disk cache for resolved audio streams, so recently played
@@ -21,6 +38,7 @@ actor LocalTrackCache {
         var bitrateKbps: Int?
         var codecLabel: String?
         var loudnessDB: Float?
+        var durationSeconds: TimeInterval?
     }
 
     private let directory: URL
@@ -56,7 +74,8 @@ actor LocalTrackCache {
             bitrateKbps: entry.bitrateKbps,
             codecLabel: entry.codecLabel,
             loudnessDB: entry.loudnessDB,
-            fileSizeBytes: entry.fileSizeBytes
+            fileSizeBytes: entry.fileSizeBytes,
+            durationSeconds: entry.durationSeconds
         )
     }
 
@@ -75,7 +94,8 @@ actor LocalTrackCache {
         from tempURL: URL,
         bitrateKbps: Int?,
         codecLabel: String?,
-        loudnessDB: Float?
+        loudnessDB: Float?,
+        durationSeconds: TimeInterval? = nil
     ) throws -> CachedTrackInfo {
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
         guard FileManager.default.fileExists(atPath: tempURL.path) else {
@@ -101,7 +121,8 @@ actor LocalTrackCache {
             lastAccessedAt: Date(),
             bitrateKbps: bitrateKbps,
             codecLabel: codecLabel,
-            loudnessDB: loudnessDB
+            loudnessDB: loudnessDB,
+            durationSeconds: durationSeconds
         )
         self.evictUntilWithinCap(protecting: videoId)
         try self.saveIndex()
@@ -110,7 +131,8 @@ actor LocalTrackCache {
             bitrateKbps: bitrateKbps,
             codecLabel: codecLabel,
             loudnessDB: loudnessDB,
-            fileSizeBytes: size
+            fileSizeBytes: size,
+            durationSeconds: durationSeconds
         )
     }
 
@@ -139,7 +161,8 @@ actor LocalTrackCache {
                     from: tempURL,
                     bitrateKbps: stream.bitrateKbps,
                     codecLabel: stream.codecLabel,
-                    loudnessDB: stream.loudnessDB
+                    loudnessDB: stream.loudnessDB,
+                    durationSeconds: stream.durationSeconds
                 )
             } catch {
                 try? FileManager.default.removeItem(at: tempURL)
