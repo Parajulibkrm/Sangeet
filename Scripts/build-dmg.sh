@@ -31,6 +31,19 @@ DMG_PATH="$DIST_DIR/Sangeet-${MARKETING_VERSION}.dmg"
 echo "Creating $DMG_PATH..."
 hdiutil create -volname "Sangeet" -srcfolder "$STAGING_DIR" -ov -format UDZO "$DMG_PATH"
 
+# Notarize + staple so Gatekeeper opens downloaded copies without a malware warning.
+# Uses the notarytool keychain profile in $NOTARY_PROFILE (default "notary");
+# skipped for ad-hoc builds or when SKIP_NOTARIZE=1.
+NOTARY_PROFILE="${NOTARY_PROFILE:-notary}"
+if [[ "${SIGN_IDENTITY:-}" == "-" || "${SKIP_NOTARIZE:-0}" == "1" ]]; then
+    echo "Skipping notarization (ad-hoc signature or SKIP_NOTARIZE=1)."
+else
+    echo "Notarizing $DMG_PATH with keychain profile '$NOTARY_PROFILE'..."
+    xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG_PATH"
+    spctl -a -vvv -t exec "$ROOT_DIR/build/Sangeet.app"
+fi
+
 DMG_SIZE_BYTES="$(stat -f %z "$DMG_PATH")"
 DMG_SIZE_HUMAN="$(du -h "$DMG_PATH" | cut -f1)"
 DMG_SHA256="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
