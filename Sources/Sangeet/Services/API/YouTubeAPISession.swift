@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import YouTubeAskCore
 
@@ -186,7 +187,7 @@ final class YouTubeAPISession {
     }
 
     private func cacheKey(_ request: URLRequest, auth: Auth) -> String? {
-        guard let path = request.url?.lastPathComponent, let body = request.httpBody.flatMap({ String(data: $0, encoding: .utf8) }) else {
+        guard let path = request.url?.lastPathComponent, var body = request.httpBody else {
             return nil
         }
         let scope = if auth.isAuthenticated {
@@ -194,7 +195,10 @@ final class YouTubeAPISession {
         } else {
             "guest"
         }
-        return "\(Self.cachePrefix)\(path):\(scope):\(body)"
+        body.append(0)
+        body.append(Data(scope.utf8))
+        let hash = SHA256.hash(data: body).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return "\(Self.cachePrefix)\(path):\(hash)"
     }
 
     private static func policy(endpoint: String, body: JSON) -> Policy {

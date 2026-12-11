@@ -29,7 +29,7 @@ final class YTMusicClient: YTMusicClientProtocol {
         apiKeyResolver: YTMusicAPIKeyResolver? = nil,
         cache: APICache = .shared
     ) {
-        let session = session ?? URLSession(configuration: APISessionConfiguration.make())
+        let session = session ?? APISessionConfiguration.sharedSession
         self.cache = cache
         self.transport = YTMusicTransport(
             authService: authService,

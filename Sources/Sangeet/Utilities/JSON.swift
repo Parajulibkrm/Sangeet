@@ -1,6 +1,6 @@
 import Foundation
 
-indirect enum JSON: Equatable, Sendable {
+enum JSON: Equatable, Sendable {
     case object([String: JSON])
     case array([JSON])
     case string(String)
@@ -104,22 +104,45 @@ indirect enum JSON: Equatable, Sendable {
             if let match = object[key] {
                 return match
             }
-            return object.keys.sorted().lazy.compactMap { object[$0]?.first(key) }.first
+            for sortedKey in object.keys.sorted() {
+                if let found = object[sortedKey]?.first(key) {
+                    return found
+                }
+            }
+            return nil
         case let .array(array):
-            return array.lazy.compactMap { $0.first(key) }.first
+            for item in array {
+                if let found = item.first(key) {
+                    return found
+                }
+            }
+            return nil
         default:
             return nil
         }
     }
 
     func all(_ key: String) -> [JSON] {
+        var results: [JSON] = []
+        self.collectAll(key, into: &results)
+        return results
+    }
+
+    private func collectAll(_ key: String, into results: inout [JSON]) {
         switch self {
         case let .object(object):
-            (object[key].map { [$0] } ?? []) + object.keys.sorted().flatMap { object[$0]?.all(key) ?? [] }
+            if let match = object[key] {
+                results.append(match)
+            }
+            for sortedKey in object.keys.sorted() {
+                object[sortedKey]?.collectAll(key, into: &results)
+            }
         case let .array(array):
-            array.flatMap { $0.all(key) }
+            for item in array {
+                item.collectAll(key, into: &results)
+            }
         default:
-            []
+            break
         }
     }
 }

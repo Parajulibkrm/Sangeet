@@ -49,10 +49,12 @@ actor VideoStreamResolver {
         deviceModel: "iPhone16,2", osName: "iPhone", osVersion: "18.3.2.22D82"
     )
 
+    private static let originalAudioTagMarker = Data([0x05]) + Data("acont".utf8) + Data([0x12, 0x08]) + Data("original".utf8)
+
     private let session: URLSession
 
     init() {
-        self.session = URLSession(configuration: APISessionConfiguration.make())
+        self.session = APISessionConfiguration.sharedSession
     }
 
     // MARK: - Public API
@@ -288,7 +290,7 @@ actor VideoStreamResolver {
     /// `acont=original` for the original audio track.
     private static func isOriginal(_ xtags: String?) -> Bool {
         guard let xtags else { return false }
-        let pair = Data([0x05]) + Data("acont".utf8) + Data([0x12, 0x08]) + Data("original".utf8)
+        let pair = Self.originalAudioTagMarker
         guard let decoded = Self.base64URLDecode(xtags), decoded.count >= pair.count else { return false }
         return (0 ... decoded.count - pair.count).contains {
             decoded[$0 ..< $0 + pair.count] == pair

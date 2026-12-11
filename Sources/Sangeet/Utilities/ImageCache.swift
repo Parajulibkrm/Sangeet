@@ -23,8 +23,8 @@ actor ImageCache {
 
     init(directory: URL, maxDiskSize: Int64 = 100 * 1024 * 1024, session: URLSession = ImageCache.makeImageSession()) {
         let memory = NSCache<NSString, NSImage>()
-        memory.countLimit = 80
-        memory.totalCostLimit = 16 * 1024 * 1024
+        memory.countLimit = 48
+        memory.totalCostLimit = 8 * 1024 * 1024
         self.memory = Mutex(memory)
         self.directory = directory
         self.maxDiskSize = maxDiskSize
@@ -54,7 +54,7 @@ actor ImageCache {
         let image = await task.value
         self.images[key] = nil
         if let image {
-            self.memory.withLock { $0.setObject(image, forKey: key as NSString, cost: Int(image.size.width * image.size.height * 4)) }
+            self.memory.withLock { $0.setObject(image, forKey: key as NSString, cost: Self.memoryCost(for: image)) }
         }
         return image
     }
@@ -89,8 +89,9 @@ actor ImageCache {
     }
 
     static func trim(_ directory: URL, to limit: Int64) {
-        var excess = self.files(in: directory).reduce(0) { $0 + $1.size } - limit
-        for file in self.files(in: directory).sorted(by: { $0.date < $1.date }) where excess > 0 {
+        let files = self.files(in: directory)
+        var excess = files.reduce(0) { $0 + $1.size } - limit
+        for file in files.sorted(by: { $0.date < $1.date }) where excess > 0 {
             if (try? FileManager.default.removeItem(at: file.url)) != nil {
                 excess -= file.size
             }
@@ -99,7 +100,9 @@ actor ImageCache {
 
     private func load(_ url: URL, targetSize: CGSize?) async -> NSImage? {
         let file = self.fileURL(for: url)
-        if let data = try? await Self.read(file), let image = await Self.decode(data, targetSize: targetSize) {
+        if FileManager.default.fileExists(atPath: file.path),
+           let image = await Self.decode(fileURL: file, targetSize: targetSize)
+        {
             return image
         }
         guard let data = await self.download(url, to: file) else { return nil }
@@ -135,31 +138,62 @@ actor ImageCache {
         Task.detached(priority: .utility) { Self.trim(directory, to: limit) }
     }
 
-    private static func key(_ url: URL, _ targetSize: CGSize?) -> String {
-        guard let targetSize else { return url.absoluteString }
-        return "\(url.absoluteString)@\(Int(targetSize.width))x\(Int(targetSize.height))"
-    }
-
-    private static func read(_ file: URL) async throws -> Data {
-        try Data(contentsOf: file)
-    }
-
-    private static func decode(_ data: Data, targetSize: CGSize?) async -> NSImage? {
-        let maxPixelSize: Double = if let targetSize {
+    private static func maxPixelSize(for targetSize: CGSize?) -> Double {
+        if let targetSize {
             min(max(targetSize.width, targetSize.height) * 2, 640)
         } else {
             512
         }
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: NSNumber(value: false)] as CFDictionary),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: NSNumber(value: true),
-                  kCGImageSourceShouldCacheImmediately: NSNumber(value: true),
-                  kCGImageSourceCreateThumbnailWithTransform: NSNumber(value: true),
-                  kCGImageSourceThumbnailMaxPixelSize: NSNumber(value: maxPixelSize),
-              ] as CFDictionary)
-        else { return NSImage(data: data) }
-        // Cache cost is image.width * image.height * 4 (see image(for:targetSize:)),
-        // which is accurate here because the point size equals the pixel size.
+    }
+
+    private static func key(_ url: URL, _ targetSize: CGSize?) -> String {
+        "\(url.absoluteString)@\(Int(Self.maxPixelSize(for: targetSize)))"
+    }
+
+    private static func memoryCost(for image: NSImage) -> Int {
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let cost = cgImage.bytesPerRow * cgImage.height
+            if cost > 0 { return cost }
+        }
+        if let representation = image.representations.first as? NSBitmapImageRep {
+            let cost = representation.bytesPerRow * representation.pixelsHigh
+            if cost > 0 { return cost }
+        }
+        return Int(image.size.width * image.size.height * 4)
+    }
+
+    private static func decode(fileURL file: URL, targetSize: CGSize?) async -> NSImage? {
+        let maxPixelSize = Self.maxPixelSize(for: targetSize)
+        return await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+                return nil
+            }
+            return Self.decode(source: source, maxPixelSize: maxPixelSize)
+        }.value
+    }
+
+    private static func decode(_ data: Data, targetSize: CGSize?) async -> NSImage? {
+        let maxPixelSize = Self.maxPixelSize(for: targetSize)
+        return await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: NSNumber(value: false)] as CFDictionary) else {
+                return nil
+            }
+            return Self.decode(source: source, maxPixelSize: maxPixelSize)
+        }.value
+    }
+
+    private static func decode(source: CGImageSource, maxPixelSize: Double) -> NSImage? {
+        if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: NSNumber(value: true),
+            kCGImageSourceShouldCacheImmediately: NSNumber(value: true),
+            kCGImageSourceCreateThumbnailWithTransform: NSNumber(value: true),
+            kCGImageSourceThumbnailMaxPixelSize: NSNumber(value: maxPixelSize),
+        ] as CFDictionary) {
+            return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        }
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+            return nil
+        }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 

@@ -109,6 +109,14 @@ enum ShazamDiscoveryClient {
 enum AudDRecognitionClient {
     private static let logger = Logger(subsystem: "com.sertacozercan.Kaset", category: "SongRecognition.AudD")
 
+    private static let defaultSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 10
+        return URLSession(configuration: configuration)
+    }()
+
     nonisolated static func encodePCM16WAV(samples: [Float], sampleRate: UInt32 = 16_000) -> Data {
         let dataSize = UInt32(samples.count * 2)
         var data = Data()
@@ -196,16 +204,7 @@ enum AudDRecognitionClient {
         let trimmedToken = apiToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveToken = trimmedToken.isEmpty ? "test" : trimmedToken
 
-        let urlSession: URLSession
-        if let session {
-            urlSession = session
-        } else {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.urlCache = nil
-            configuration.timeoutIntervalForRequest = 10
-            configuration.timeoutIntervalForResource = 10
-            urlSession = URLSession(configuration: configuration)
-        }
+        let urlSession = session ?? Self.defaultSession
 
         guard let url = URL(string: "https://api.audd.io/") else {
             Self.logger.warning("AudD recognition URL is invalid.")
@@ -577,6 +576,8 @@ final class SongRecognitionService {
 
     func stop() {
         self.tearDownActivity()
+        self.client = nil
+        self.playerService = nil
         self.state = .idle
     }
 
@@ -587,6 +588,7 @@ final class SongRecognitionService {
         self.permissionTask = nil
         self.recognitionTask?.cancel()
         self.recognitionTask = nil
+        self.captureLock.withLock { $0 = CaptureState() }
         self.stopAudioEngine()
         self.inputLevel = 0
         self.levelHistory = [0, 0, 0, 0, 0]

@@ -59,6 +59,34 @@ struct MusicWebState: Equatable {
     let likeStatus: LikeStatus?
     let hasVideo: Bool
 
+    init(
+        token: String,
+        videoId: String,
+        isPlaying: Bool,
+        progress: TimeInterval,
+        duration: TimeInterval,
+        isAd: Bool = false,
+        hasReadyMedia: Bool,
+        title: String = "",
+        artist: String = "",
+        thumbnailURL: URL? = nil,
+        likeStatus: LikeStatus? = nil,
+        hasVideo: Bool = false
+    ) {
+        self.token = token
+        self.videoId = videoId
+        self.isPlaying = isPlaying
+        self.progress = progress
+        self.duration = duration
+        self.isAd = isAd
+        self.hasReadyMedia = hasReadyMedia
+        self.title = title
+        self.artist = artist
+        self.thumbnailURL = thumbnailURL
+        self.likeStatus = likeStatus
+        self.hasVideo = hasVideo
+    }
+
     init(_ json: JSON) {
         self.token = json["token"].string ?? ""
         self.videoId = json["videoId"].string ?? ""

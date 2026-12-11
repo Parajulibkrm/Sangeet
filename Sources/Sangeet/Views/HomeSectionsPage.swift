@@ -167,7 +167,7 @@ struct HomeSectionsPage: View {
     }
 
     private static func prefetchImages(for section: HomeSection) async {
-        let urls = section.items.prefix(6).compactMap { $0.thumbnailURL?.highQualityThumbnailURL }
+        let urls = section.items.prefix(4).compactMap { $0.thumbnailURL?.highQualityThumbnailURL }
         guard !Task.isCancelled, !urls.isEmpty else { return }
         await ImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 160, height: 160), maxConcurrent: 2)
     }

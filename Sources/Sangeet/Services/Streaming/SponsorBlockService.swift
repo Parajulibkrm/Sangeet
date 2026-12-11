@@ -105,12 +105,7 @@ actor SponsorBlockService {
     private let session: URLSession
 
     init() {
-        let configuration = URLSessionConfiguration.default
-        configuration.urlCache = nil
-        configuration.timeoutIntervalForRequest = 4
-        configuration.timeoutIntervalForResource = 4
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        self.session = URLSession(configuration: configuration)
+        self.session = APISessionConfiguration.ephemeralNoCacheSession
     }
 
     nonisolated static func hashPrefix(for videoId: String) -> String {

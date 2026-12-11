@@ -47,9 +47,20 @@ final class TrackDownloadManager {
         self.tracks.reduce(0) { $0 + $1.fileSizeBytes }
     }
 
+    private static let downloadSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = nil
+        return URLSession(
+            configuration: configuration,
+            delegate: TrackDownloadSessionDelegate.shared,
+            delegateQueue: TrackDownloadSessionDelegate.shared.delegateQueue
+        )
+    }()
+
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private var queuedSongs: [Song] = []
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var tracksByVideoId: [String: DownloadedTrack] = [:]
 
     init(
         directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -59,16 +70,20 @@ final class TrackDownloadManager {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.tracks = Self.loadIndex(from: directory.appendingPathComponent("index.json"))
             .sorted { $0.downloadedAt > $1.downloadedAt }
+        self.tracksByVideoId = Dictionary(
+            self.tracks.map { ($0.song.videoId, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
     }
 
     // MARK: - Lookup
 
     func isDownloaded(_ videoId: String) -> Bool {
-        self.tracks.contains { $0.song.videoId == videoId }
+        self.tracksByVideoId[videoId] != nil
     }
 
     func downloadedTrack(for videoId: String) -> DownloadedTrack? {
-        self.tracks.first { $0.song.videoId == videoId }
+        self.tracksByVideoId[videoId]
     }
 
     func localFileURL(for videoId: String) -> URL? {
@@ -121,6 +136,7 @@ final class TrackDownloadManager {
             try? FileManager.default.removeItem(at: self.directory.appendingPathComponent(track.fileName))
         }
         self.tracks.removeAll { $0.song.videoId == videoId }
+        self.tracksByVideoId[videoId] = nil
         self.saveIndex()
     }
 
@@ -138,6 +154,7 @@ final class TrackDownloadManager {
             }
         }
         self.tracks.removeAll()
+        self.tracksByVideoId.removeAll()
         self.saveIndex()
     }
 
@@ -181,6 +198,7 @@ final class TrackDownloadManager {
         self.tracks.removeAll { $0.song.videoId == song.videoId }
         self.tracks.insert(track, at: 0)
         self.tracks.sort { $0.downloadedAt > $1.downloadedAt }
+        self.tracksByVideoId[song.videoId] = track
         self.saveIndex()
         self.warmArtwork(for: song)
         return track
@@ -272,8 +290,13 @@ final class TrackDownloadManager {
         }
     }
 
-    /// Streams the body to `tempURL` in 64 KiB chunks, reporting progress in
-    /// ~5% steps, so even large tracks never take more than ~1 MB of RAM.
+    func reportDownloadProgress(_ progress: Double, videoId: String) {
+        self.activeDownloads[videoId] = .downloading(progress: progress)
+    }
+
+    /// Downloads straight to `tempURL` on the shared delegate session
+    /// (CFNetwork streams to disk, so RAM stays small), reporting progress
+    /// in ~5% steps via the session delegate.
     private func streamToTempFile(stream: ResolvedStream, tempURL: URL, videoId: String) async throws {
         var request = URLRequest(url: stream.audioURL)
         for (field, value) in stream.headers {
@@ -282,43 +305,36 @@ final class TrackDownloadManager {
         if request.value(forHTTPHeaderField: "User-Agent") == nil, !stream.userAgent.isEmpty {
             request.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")
         }
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        if let http = response as? HTTPURLResponse, !(200 ... 299).contains(http.statusCode) {
-            throw DownloadFailure.missingSource
-        }
-        let expected = (response as? HTTPURLResponse)?.expectedContentLength ?? -1
         try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: tempURL)
-        guard FileManager.default.createFile(atPath: tempURL.path, contents: nil) else {
-            throw DownloadFailure.missingSource
-        }
-        let handle = try FileHandle(forWritingTo: tempURL)
-        defer { try? handle.close() }
-        var buffer = Data()
-        buffer.reserveCapacity(64 * 1024)
-        var received: Int64 = 0
-        var lastReported = -1.0
-        for try await byte in bytes {
-            if Task.isCancelled { throw CancellationError() }
-            buffer.append(byte)
-            received += 1
-            if buffer.count >= 64 * 1024 {
-                try handle.write(contentsOf: buffer)
-                buffer.removeAll(keepingCapacity: true)
-            }
-            if expected > 0 {
-                let progress = Double(received) / Double(expected)
-                if progress - lastReported >= 0.05 || progress >= 1, lastReported != 1 {
-                    lastReported = progress
-                    self.activeDownloads[videoId] = .downloading(progress: min(progress, 1))
+        guard !Task.isCancelled else { throw CancellationError() }
+        let task = Self.downloadSession.downloadTask(with: request)
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    let context = TrackDownloadSessionDelegate.Context(
+                        manager: self,
+                        tempURL: tempURL,
+                        videoId: videoId,
+                        continuation: continuation
+                    )
+                    TrackDownloadSessionDelegate.shared.register(context, forTaskIdentifier: task.taskIdentifier)
+                    task.resume()
                 }
+            } onCancel: {
+                task.cancel()
             }
+        } catch let error as TrackDownloadDelegateError {
+            switch error {
+            case .empty:
+                throw DownloadFailure.empty
+            case .httpStatus(_), .missingSource:
+                throw DownloadFailure.missingSource
+            }
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw error
         }
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-        }
-        try handle.close()
-        guard received > 0 else { throw DownloadFailure.empty }
     }
 
     // MARK: - Persistence & artwork
@@ -326,7 +342,7 @@ final class TrackDownloadManager {
     private func warmArtwork(for song: Song) {
         guard let url = song.thumbnailURL ?? song.fallbackThumbnailURL else { return }
         Task(priority: .utility) {
-            _ = await ImageCache.shared.image(for: url)
+            _ = await ImageCache.shared.image(for: url, targetSize: CGSize(width: 160, height: 160))
         }
     }
 
@@ -356,5 +372,141 @@ final class TrackDownloadManager {
         }
         let result = String(mapped)
         return result.isEmpty ? "unknown" : result
+    }
+}
+
+private enum TrackDownloadDelegateError: Error {
+    case empty
+    case httpStatus(Int)
+    case missingSource
+}
+
+/// Shared `URLSessionDownloadDelegate` for `TrackDownloadManager`'s static
+/// download session. One instance multiplexes per-task state by
+/// `taskIdentifier`; callbacks run on the session's serial delegate queue
+/// and the continuation is resumed exactly once.
+private final class TrackDownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    static let shared = TrackDownloadSessionDelegate()
+
+    let delegateQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.name = "com.sangeet.trackdownload.delegate"
+        return queue
+    }()
+
+    private let lock = NSLock()
+    private var contexts: [Int: Context] = [:]
+
+    final class Context: @unchecked Sendable {
+        weak var manager: TrackDownloadManager?
+        let tempURL: URL
+        let videoId: String
+        let continuation: CheckedContinuation<Void, Error>
+        var lastReported: Double = -1
+        var didResume = false
+
+        init(manager: TrackDownloadManager, tempURL: URL, videoId: String, continuation: CheckedContinuation<Void, Error>) {
+            self.manager = manager
+            self.tempURL = tempURL
+            self.videoId = videoId
+            self.continuation = continuation
+        }
+    }
+
+    func register(_ context: Context, forTaskIdentifier identifier: Int) {
+        self.lock.lock()
+        self.contexts[identifier] = context
+        self.lock.unlock()
+    }
+
+    private func context(for task: URLSessionTask) -> Context? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.contexts[task.taskIdentifier]
+    }
+
+    private func resume(_ context: Context, with result: Result<Void, Error>) {
+        self.lock.lock()
+        guard !context.didResume else {
+            self.lock.unlock()
+            return
+        }
+        context.didResume = true
+        let continuation = context.continuation
+        self.lock.unlock()
+        switch result {
+        case .success:
+            continuation.resume()
+        case let .failure(error):
+            continuation.resume(throwing: error)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let progress = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        self.lock.lock()
+        guard let context = self.contexts[downloadTask.taskIdentifier] else {
+            self.lock.unlock()
+            return
+        }
+        guard (progress - context.lastReported >= 0.05 || progress >= 1), context.lastReported != 1 else {
+            self.lock.unlock()
+            return
+        }
+        context.lastReported = progress
+        let manager = context.manager
+        let videoId = context.videoId
+        self.lock.unlock()
+        let clamped = min(progress, 1)
+        Task { @MainActor in
+            manager?.reportDownloadProgress(clamped, videoId: videoId)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard let context = self.context(for: downloadTask) else { return }
+        if let http = downloadTask.response as? HTTPURLResponse, !(200 ... 299).contains(http.statusCode) {
+            self.resume(context, with: .failure(TrackDownloadDelegateError.httpStatus(http.statusCode)))
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: context.tempURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: context.tempURL)
+            do {
+                try FileManager.default.moveItem(at: location, to: context.tempURL)
+            } catch {
+                try FileManager.default.copyItem(at: location, to: context.tempURL)
+            }
+            let size = (try? context.tempURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard size > 0 else {
+                self.resume(context, with: .failure(TrackDownloadDelegateError.empty))
+                return
+            }
+            self.resume(context, with: .success(()))
+        } catch {
+            self.resume(context, with: .failure(TrackDownloadDelegateError.missingSource))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        self.lock.lock()
+        let context = self.contexts.removeValue(forKey: task.taskIdentifier)
+        self.lock.unlock()
+        guard let context else { return }
+        if let error {
+            self.resume(context, with: .failure(error))
+        } else {
+            // didFinishDownloadingTo resumes on success; if it never ran,
+            // fail rather than letting the caller touch a missing file.
+            self.resume(context, with: .failure(TrackDownloadDelegateError.missingSource))
+        }
     }
 }

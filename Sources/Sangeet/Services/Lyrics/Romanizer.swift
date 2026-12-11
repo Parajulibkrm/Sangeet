@@ -17,10 +17,20 @@ enum Romanizer {
     private static let tokenizedScripts: [(language: String, range: ClosedRange<UInt32>)] = [
         ("th", 0x0E00 ... 0x0E7F), ("bn", 0x0980 ... 0x09FF), ("hi", 0x0900 ... 0x097F),
     ]
+    private static let maxCacheEntries = 512
     private static var cache: [String: String?] = [:]
+    private static var cacheOrder: [String] = []
+    private static let languageRecognizer = NLLanguageRecognizer()
+
+    static func clearCache() {
+        self.cache.removeAll()
+        self.cacheOrder.removeAll()
+    }
 
     static func romanize(_ text: String) -> String? {
         if let cached = self.cache[text] {
+            self.cacheOrder.removeAll { $0 == text }
+            self.cacheOrder.append(text)
             return cached
         }
         let result = self.language(of: text).flatMap { language in
@@ -29,6 +39,12 @@ enum Romanizer {
             return canonical.isEmpty || canonical == text ? nil : canonical
         }
         self.cache[text] = .some(result)
+        self.cacheOrder.removeAll { $0 == text }
+        self.cacheOrder.append(text)
+        while self.cacheOrder.count > self.maxCacheEntries {
+            let oldest = self.cacheOrder.removeFirst()
+            self.cache[oldest] = nil
+        }
         return result
     }
 
@@ -48,9 +64,9 @@ enum Romanizer {
     }
 
     private static func isJapanese(_ text: String) -> Bool {
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(text)
-        return recognizer.dominantLanguage == .japanese
+        self.languageRecognizer.reset()
+        self.languageRecognizer.processString(text)
+        return self.languageRecognizer.dominantLanguage == .japanese
     }
 
     private static func isLatinOnly(_ text: String) -> Bool {

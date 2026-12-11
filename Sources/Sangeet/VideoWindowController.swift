@@ -87,6 +87,10 @@ final class VideoWindowController {
     }
 
     private func performCleanup() {
+        if let window = self.window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+            window.contentView = nil
+        }
         self.playerService?.presentation.videoWindowDidClose()
         NativeMusicPlayer.shared.setVideoMode(false)
         self.window = nil

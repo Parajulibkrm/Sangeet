@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 enum ColorExtractor {
@@ -14,9 +15,57 @@ enum ColorExtractor {
         )
     }
 
+    private static let maxCacheEntries = 64
+
+    private struct PaletteCacheState: @unchecked Sendable {
+        var palettes: [URL: ColorPalette] = [:]
+        var order: [URL] = []
+    }
+
+    private static let paletteCache = OSAllocatedUnfairLock<PaletteCacheState>(initialState: PaletteCacheState())
+
+    static func clearCache() {
+        self.paletteCache.withLock { state in
+            state.palettes.removeAll()
+            state.order.removeAll()
+        }
+    }
+
+    private static func paletteFromCache(for url: URL) -> ColorPalette? {
+        self.paletteCache.withLock { state -> ColorPalette? in
+            guard let palette = state.palettes[url] else { return nil }
+            state.order.removeAll { $0 == url }
+            state.order.append(url)
+            return palette
+        }
+    }
+
+    private static func storeInCache(_ palette: ColorPalette, for url: URL) {
+        self.paletteCache.withLock { state in
+            state.palettes[url] = palette
+            state.order.removeAll { $0 == url }
+            state.order.append(url)
+            while state.order.count > self.maxCacheEntries {
+                let oldest = state.order.removeFirst()
+                state.palettes[oldest] = nil
+            }
+        }
+    }
+
     static func cachedPalette(for url: URL, targetSize: CGSize = CGSize(width: 64, height: 64), imageCache: ImageCache = .shared) async -> ColorPalette {
-        guard let image = await imageCache.image(for: url, targetSize: targetSize) else { return .default }
-        return self.extractPalette(from: image)
+        if let cached = self.paletteFromCache(for: url) {
+            return cached
+        }
+        let image: NSImage?
+        if let alreadyCached = imageCache.cachedImage(for: url, targetSize: targetSize) {
+            image = alreadyCached
+        } else {
+            image = await imageCache.image(for: url, targetSize: CGSize(width: 32, height: 32))
+        }
+        guard let image else { return .default }
+        let palette = self.extractPalette(from: image)
+        self.storeInCache(palette, for: url)
+        return palette
     }
 
     static func extractPalette(from image: NSImage) -> ColorPalette {

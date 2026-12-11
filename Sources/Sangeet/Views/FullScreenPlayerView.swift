@@ -44,12 +44,21 @@ struct FullScreenPlayerView: View {
         ZStack {
             Color.black
             if let track = self.playerService.currentTrack {
-                SongThumbnailView(song: track, size: 320, cornerRadius: 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scaleEffect(1.8)
-                    .blur(radius: 90)
-                    .opacity(0.85)
-                    .clipped()
+                CachedAsyncImage(
+                    url: track.thumbnailURL?.highQualityThumbnailURL ?? track.fallbackThumbnailURL,
+                    targetSize: CGSize(width: 64, height: 64)
+                ) { image in
+                    image
+                        .resizable()
+                        .scaledToFill()
+                } placeholder: {
+                    Color.black
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scaleEffect(1.8)
+                .blur(radius: 90)
+                .opacity(0.85)
+                .clipped()
             }
             Color.black.opacity(0.25)
         }

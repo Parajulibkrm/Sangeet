@@ -10,6 +10,7 @@ final class YTMusicTransport {
 
     enum Response {
         case json(Result<JSON, any Error>, HTTPURLResponse?)
+        case data(Data, HTTPURLResponse?)
         case status(Int, HTTPURLResponse?)
     }
 
@@ -73,16 +74,29 @@ final class YTMusicTransport {
         fullBody["context"] = self.context(authenticated: credentials.identity != nil)
         let scope = self.cacheScope(authenticated: credentials.identity != nil)
         let key = ttl.flatMap { _ in APICache.key(endpoint: endpoint, body: .object(fullBody), scope: scope) }
-        if let key, !bypassCache, let cached = self.cache.get(key, as: JSON.self) {
-            return cached
+        if let key, !bypassCache {
+            if let cachedData = self.cache.getRawJSONData(key) {
+                if let decoded = try? await Task.detached(priority: .userInitiated, operation: { try JSON(data: cachedData) }).value {
+                    return decoded
+                }
+                if let cached = self.cache.get(key, as: JSON.self) {
+                    return cached
+                }
+            } else if let cached = self.cache.get(key, as: JSON.self) {
+                return cached
+            }
         }
-        let json = try await RetryPolicy.default.execute {
+        let decoded = try await RetryPolicy.default.execute {
             try await self.perform(endpoint, body: .object(fullBody), credentials: credentials)
         }
         if let key, let ttl {
-            self.cache.set(key, json, ttl: ttl, requestedAt: requestedAt)
+            if let rawData = decoded.rawData {
+                self.cache.setRawJSONData(key, data: rawData, ttl: ttl, requestedAt: requestedAt)
+            } else {
+                self.cache.set(key, decoded.json, ttl: ttl, requestedAt: requestedAt)
+            }
         }
-        return json
+        return decoded.json
     }
 
     func cacheScope(authenticated: Bool) -> String {
@@ -171,7 +185,7 @@ final class YTMusicTransport {
         return ["client": client, "user": .object(user)]
     }
 
-    private func perform(_ endpoint: String, body: JSON, credentials: Credentials) async throws -> JSON {
+    private func perform(_ endpoint: String, body: JSON, credentials: Credentials) async throws -> (json: JSON, rawData: Data?) {
         try self.validate(credentials.identity, allowGuest: credentials.allowGuest)
         let apiKey = try await self.apiKeyResolver.resolve()
         try self.validate(credentials.identity, allowGuest: credentials.allowGuest)
@@ -187,10 +201,10 @@ final class YTMusicTransport {
         request.httpBody = try body.data()
         let result = await Self.fetch(request, session: self.session)
         try self.validate(credentials.identity, allowGuest: credentials.allowGuest)
-        return try self.decode(result, identity: credentials.identity)
+        return try await self.decode(result, identity: credentials.identity)
     }
 
-    private func decode(_ result: Result<Response, any Error>, identity: UInt64?) throws -> JSON {
+    private func decode(_ result: Result<Response, any Error>, identity: UInt64?) async throws -> (json: JSON, rawData: Data?) {
         switch result {
         case let .failure(error as URLError) where error.code == .cancelled:
             throw CancellationError()
@@ -215,7 +229,16 @@ final class YTMusicTransport {
             guard case .object = try json.get() else {
                 throw YTMusicError.parseError(message: "Response is not a JSON object")
             }
-            return try json.get()
+            return (try json.get(), nil)
+        case let .success(.data(data, response)):
+            if let response, let url = response.url {
+                self.webKitManager.ingestResponse(response, for: url)
+            }
+            let json = try await Task.detached(priority: .userInitiated) { try JSON(data: data) }.value
+            guard case .object = json else {
+                throw YTMusicError.parseError(message: "Response is not a JSON object")
+            }
+            return (json, data)
         }
     }
 
@@ -227,7 +250,7 @@ final class YTMusicTransport {
             }
             let status = httpResponse.statusCode
             return (200 ... 299).contains(status)
-                ? .success(.json(Result { try JSON(data: data) }, httpResponse))
+                ? .success(.data(data, httpResponse))
                 : .success(.status(status, httpResponse))
         } catch {
             return .failure(error)

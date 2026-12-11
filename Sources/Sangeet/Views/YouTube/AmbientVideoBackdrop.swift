@@ -172,7 +172,7 @@ struct AmbientVideoBackdrop: View {
 
     private func loadThumbnailColors() async -> (palette: ColorExtractor.ColorPalette, swatches: [Color])? {
         guard let url = self.thumbnailURL ?? self.fallbackThumbnailURL else { return nil }
-        return await AmbientSwatchExtractor.loadPaletteAndSwatches(url: url, size: CGSize(width: 1280, height: 720))
+        return await AmbientSwatchExtractor.loadPaletteAndSwatches(url: url, size: CGSize(width: 64, height: 64))
     }
 
     private func loadFrameSwatches() async -> [[Color]] {
@@ -185,7 +185,7 @@ struct AmbientVideoBackdrop: View {
 
         var sets: [[Color]] = []
         for url in self.storyboardFrameURLs() {
-            let swatches = await AmbientSwatchExtractor.loadSwatches(url: url, size: CGSize(width: 320, height: 180))
+            let swatches = await AmbientSwatchExtractor.loadSwatches(url: url, size: CGSize(width: 64, height: 64))
             if !swatches.isEmpty {
                 sets.append(swatches)
             }

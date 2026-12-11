@@ -19,7 +19,6 @@ final class AuthService {
     private let loginCompletion = SingleFlight<Void>()
     @ObservationIgnored private var guestTransition: Task<Void, Never>?
     @ObservationIgnored private var cookieRotationTask: Task<Void, Never>?
-    @ObservationIgnored private lazy var rotationSession = URLSession(configuration: APISessionConfiguration.make())
     @ObservationIgnored private var loginRollback: Task<Void, Never>?
     @ObservationIgnored private var boundary: AccountBoundary?
     @ObservationIgnored var signOutPreparation: (@MainActor () async -> Void)?
@@ -170,7 +169,7 @@ final class AuthService {
               !UITestConfig.isUITestMode
         else { return }
         let identity = self.accountIdentityGeneration
-        let rotated = await NativeCookieStore.shared.rotateCookiesIfNeeded(using: self.rotationSession)
+        let rotated = await NativeCookieStore.shared.rotateCookiesIfNeeded(using: APISessionConfiguration.sharedSession)
         if !rotated, self.hasPersonalAccount {
             self.sessionExpired(ifIdentityGenerationMatches: identity)
         }
@@ -190,7 +189,7 @@ final class AuthService {
         }
         guard self.cookieRotationTask == nil else { return }
         let identity = self.accountIdentityGeneration
-        let session = self.rotationSession
+        let session = APISessionConfiguration.sharedSession
         self.cookieRotationTask = Task { [weak self] in
             guard let self else { return }
             while !Task.isCancelled {

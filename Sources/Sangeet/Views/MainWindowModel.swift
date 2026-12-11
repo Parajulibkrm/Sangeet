@@ -45,6 +45,7 @@ final class MainWindowModel {
     var pinnedPath = NavigationPath()
     var isStartupComplete = false
     var hasRenderedAuthenticatedContent = false
+    var isMainWindowHidden = false
 
     init(services: AppServices) {
         self.services = services

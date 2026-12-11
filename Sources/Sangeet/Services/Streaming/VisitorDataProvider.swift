@@ -18,7 +18,7 @@ actor VisitorDataProvider {
     private var memoryCache: Cache?
 
     init() {
-        self.session = URLSession(configuration: APISessionConfiguration.make())
+        self.session = APISessionConfiguration.sharedSession
         self.memoryCache = Self.loadFromDisk()
     }
 

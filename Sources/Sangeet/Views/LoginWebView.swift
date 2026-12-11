@@ -36,6 +36,7 @@ struct LoginWebView: NSViewRepresentable {
         nsView.uiDelegate = nil
         nsView.configuration.userContentController.removeAllScriptMessageHandlers()
         nsView.configuration.userContentController.removeAllUserScripts()
+        nsView.loadHTMLString("", baseURL: nil)
         coordinator.onNavigationToYouTubeMusic = nil
         let dataStore = nsView.configuration.websiteDataStore
         Task {

@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import os
 
 /// Native `AVQueuePlayer`-backed implementation of `MusicWebPlaying`.
 ///
@@ -65,6 +66,10 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
 
     private var lyricsRanges: [(startMs: Int, endMs: Int)] = []
     private var lyricsActive = false
+    private var lastEmittedLyricsLineIndex: Int?
+    private var hasEmittedLyrics = false
+    private var lastLyricsEmitAt: ContinuousClock.Instant?
+    private var lastPeriodicStateEmit: ContinuousClock.Instant?
 
     private var periodicObserver: Any?
     private var currentItemObservation: NSKeyValueObservation?
@@ -100,6 +105,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         self.stallSince = nil
         self.reportedPlaybackStart = false
         self.lastWatchtimeReportAt = nil
+        self.lastPeriodicStateEmit = nil
         self.loadTask?.cancel()
         self.recoveryTask?.cancel()
         self.injectTask?.cancel()
@@ -129,6 +135,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     }
 
     func play() {
+        self.lastPeriodicStateEmit = nil
         self.applyVolume()
         self.avPlayer.defaultRate = Float(self.playbackRate)
         self.avPlayer.currentItem?.audioTimePitchAlgorithm = .spectral
@@ -138,6 +145,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     }
 
     func pause() {
+        self.lastPeriodicStateEmit = nil
         self.crossfadeTask?.cancel()
         self.crossfadeTask = nil
         AudioDSPState.shared.setFadeGain(1.0)
@@ -149,11 +157,12 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     }
 
     func seek(to time: TimeInterval) {
+        self.lastPeriodicStateEmit = nil
         let clamped = max(0, time)
         self.lastPosition = clamped
         self.avPlayer.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
         if self.lyricsActive {
-            self.emitLyrics()
+            self.emitLyrics(force: true)
         }
         self.emitState()
     }
@@ -224,6 +233,10 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         self.observedCurrentItem = nil
         self.lyricsRanges = []
         self.lyricsActive = false
+        self.lastEmittedLyricsLineIndex = nil
+        self.hasEmittedLyrics = false
+        self.lastLyricsEmitAt = nil
+        self.lastPeriodicStateEmit = nil
         self.retriesUsed = 0
         self.triedSecondHost = false
         self.isRecovering = false
@@ -334,7 +347,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         self.lyricsRanges = lineRanges
         self.lyricsActive = true
         self.installPeriodicObserver()
-        self.emitLyrics()
+        self.emitLyrics(force: true)
     }
 
     func startLyricsPoll(lineRanges: [[String: Int]]) {
@@ -348,6 +361,9 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     func stopLyricsPoll() {
         self.lyricsRanges = []
         self.lyricsActive = false
+        self.lastEmittedLyricsLineIndex = nil
+        self.hasEmittedLyrics = false
+        self.lastLyricsEmitAt = nil
         self.installPeriodicObserver()
         self.emit(.lyrics(lineIndex: nil, timeMs: nil))
     }
@@ -377,6 +393,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
 
             let asset = self.makeAsset(url: url, stream: stream)
             let item = AVPlayerItem(asset: asset)
+            item.preferredForwardBufferDuration = 15
             if let mix = await AudioProcessingTapFactory.makeAudioMix(for: asset, loudnessDB: stream.loudnessDB) {
                 item.audioMix = mix
             }
@@ -408,6 +425,8 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     }
 
     private func activate(item: AVPlayerItem, load: MusicWebLoad, stream: ResolvedStream, resumeAt: TimeInterval) {
+        self.lastPeriodicStateEmit = nil
+        item.preferredForwardBufferDuration = 15
         self.installItemStatusObservation(item)
         if self.avPlayer.currentItem !== item {
             self.avPlayer.removeAllItems()
@@ -489,6 +508,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
 
             let asset = self.makeAsset(url: self.playableURL(for: stream), stream: stream)
             let item = AVPlayerItem(asset: asset)
+            item.preferredForwardBufferDuration = 5
             if let mix = await AudioProcessingTapFactory.makeAudioMix(for: asset, loudnessDB: stream.loudnessDB) {
                 item.audioMix = mix
             }
@@ -511,21 +531,39 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
     }
 
     private func waitUntilReady(_ item: AVPlayerItem) async throws {
-        for _ in 0 ..< 200 {
-            try Task.checkCancellation()
-            switch item.status {
-            case .readyToPlay:
-                return
-            case .failed:
-                throw item.error ?? InternalFailure.readyTimeout
-            case .unknown:
-                break
-            @unknown default:
-                break
+        let box = MusicPlayerItemReadyBox()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                box.setContinuation(continuation)
+                if box.isFinished { return }
+                let observation = Self.observeItemStatusValue(of: item) { status, error in
+                    switch status {
+                    case .readyToPlay:
+                        box.finish(.success(()))
+                    case .failed:
+                        if let error {
+                            box.finish(.failure(error))
+                        } else {
+                            box.finish(.failure(InternalFailure.readyTimeout))
+                        }
+                    case .unknown:
+                        break
+                    @unknown default:
+                        break
+                    }
+                }
+                box.setObservation(observation)
+                if box.isFinished { return }
+                let timeoutTask = Task {
+                    try? await Task.sleep(for: .seconds(20))
+                    guard !Task.isCancelled else { return }
+                    box.finish(.failure(InternalFailure.readyTimeout))
+                }
+                box.setTimeoutTask(timeoutTask)
             }
-            try await Task.sleep(for: .milliseconds(100))
+        } onCancel: {
+            box.finish(.failure(CancellationError()))
         }
-        throw InternalFailure.readyTimeout
     }
 
     // MARK: - Recovery
@@ -770,27 +808,58 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         let stream = self.currentStream
         let videoId = stream?.videoId ?? load.videoId
         let hasReadyMedia = self.avPlayer.currentItem?.status == .readyToPlay
-        let object: [String: JSON] = [
-            "token": .string(load.token),
-            "videoId": .string(videoId),
-            "isPlaying": .bool(self.isPlaying),
-            "progress": .number(self.currentSeconds()),
-            "duration": .number(self.durationSeconds()),
-            "isAd": .bool(false),
-            "hasReadyMedia": .bool(hasReadyMedia),
-            "title": .string(stream?.title ?? ""),
-            "artist": .string(stream?.artist ?? ""),
-            "thumbnailUrl": .string(stream?.thumbnailURL?.absoluteString ?? ""),
-            "hasVideo": .bool(stream?.hasVideo ?? false),
-        ]
-        self.emit(.state(MusicWebState(.object(object))))
+        let state = MusicWebState(
+            token: load.token,
+            videoId: videoId,
+            isPlaying: self.isPlaying,
+            progress: self.currentSeconds(),
+            duration: self.durationSeconds(),
+            isAd: false,
+            hasReadyMedia: hasReadyMedia,
+            title: stream?.title ?? "",
+            artist: stream?.artist ?? "",
+            thumbnailURL: stream?.thumbnailURL,
+            likeStatus: nil,
+            hasVideo: stream?.hasVideo ?? false
+        )
+        self.emit(.state(state))
     }
 
-    private func emitLyrics() {
+    private func emitLyrics(force: Bool = false) {
         guard self.lyricsActive else { return }
         let timeMs = Int((self.currentSeconds() * 1000).rounded())
-        let lineIndex = self.lyricsRanges.firstIndex { timeMs >= $0.startMs && timeMs < $0.endMs }
+        let lineIndex = self.currentLyricsLineIndex(atMs: timeMs)
+        let now = ContinuousClock.now
+        let lineChanged = !self.hasEmittedLyrics || lineIndex != self.lastEmittedLyricsLineIndex
+        let elapsedEnough = self.lastLyricsEmitAt.map { now - $0 >= .milliseconds(250) } ?? true
+        guard force || lineChanged || elapsedEnough else { return }
+        self.hasEmittedLyrics = true
+        self.lastEmittedLyricsLineIndex = lineIndex
+        self.lastLyricsEmitAt = now
         self.emit(.lyrics(lineIndex: lineIndex, timeMs: timeMs))
+    }
+
+    /// Binary search over `lyricsRanges` (sorted by `startMs`) for the line
+    /// containing `timeMs`, or `nil` when the position is before the first
+    /// line or in a gap between lines.
+    private func currentLyricsLineIndex(atMs timeMs: Int) -> Int? {
+        let ranges = self.lyricsRanges
+        guard !ranges.isEmpty else { return nil }
+        var low = 0
+        var high = ranges.count
+        while low < high {
+            let mid = (low + high) / 2
+            if ranges[mid].startMs <= timeMs {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        let candidate = low - 1
+        guard candidate >= 0 else { return nil }
+        let range = ranges[candidate]
+        guard timeMs >= range.startMs, timeMs < range.endMs else { return nil }
+        return candidate
     }
 
     private var isPlaying: Bool {
@@ -861,7 +930,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             forInterval: CMTime(value: intervalMs, timescale: 1000),
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.handlePeriodicTick()
             }
         }
@@ -894,6 +963,16 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
         }
     }
 
+    private nonisolated static func observeItemStatusValue(
+        of item: AVPlayerItem,
+        handler: @escaping @Sendable (AVPlayerItem.Status, NSError?) -> Void
+    ) -> NSKeyValueObservation {
+        item.observe(\.status, options: [.initial, .new]) { observedItem, _ in
+            let error = observedItem.error.map { $0 as NSError }
+            handler(observedItem.status, error)
+        }
+    }
+
     private func installPlayerObservers() {
         guard !self.observersInstalled else { return }
         self.observersInstalled = true
@@ -918,7 +997,7 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 let item = notification.object as? AVPlayerItem
                 let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-                Task { @MainActor in
+                MainActor.assumeIsolated {
                     self?.handleItemNotification(kind: kind, item: item, error: error)
                 }
             }
@@ -1015,11 +1094,23 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             self.emitLyrics()
         }
         self.reportWatchtimePeriodic()
-        self.emitState()
+        if self.lyricsActive {
+            let now = ContinuousClock.now
+            if let last = self.lastPeriodicStateEmit, now - last < .milliseconds(250) {
+                // Throttled: at most one state emit per 250ms while lyrics
+                // are active, instead of a 10 Hz UI redraw storm.
+            } else {
+                self.lastPeriodicStateEmit = now
+                self.emitState()
+            }
+        } else {
+            self.emitState()
+        }
     }
 
     private func handleCurrentItemChange() {
         guard let item = self.avPlayer.currentItem else { return }
+        item.preferredForwardBufferDuration = 15
         item.audioTimePitchAlgorithm = .spectral
         self.avPlayer.defaultRate = Float(self.playbackRate)
         if item === self.observedCurrentItem, self.stagedNext?.item !== item {
@@ -1136,6 +1227,97 @@ final class NativeMusicPlayer: NSObject, MusicWebPlaying {
             DiagnosticsLogger.player.warning("NativeMusicPlayer: playback stalled notification")
         default:
             break
+        }
+    }
+}
+
+/// Exactly-once resumption state for `NativeMusicPlayer.waitUntilReady`.
+/// The KVO callback, the 20-second timeout task, and task cancellation can
+/// all race to finish the wait; the lock guarantees the checked continuation
+/// is resumed exactly once, and that the KVO token and timeout task are
+/// cleaned up immediately (including when cleanup wins the race against
+/// registration, in which case registration performs the cleanup itself).
+private final class MusicPlayerItemReadyBox: @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private var resumed = false
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var pendingResult: Result<Void, Error>?
+    private var observation: NSKeyValueObservation?
+    private var timeoutTask: Task<Void, Never>?
+
+    var isFinished: Bool {
+        self.lock.withLock { _ in self.resumed }
+    }
+
+    func setContinuation(_ continuation: CheckedContinuation<Void, Error>) {
+        let resultToResume: Result<Void, Error>? = self.lock.withLockUnchecked { _ in
+            if let pendingResult = self.pendingResult {
+                self.pendingResult = nil
+                return pendingResult
+            }
+            if self.resumed {
+                return .failure(CancellationError())
+            }
+            self.continuation = continuation
+            return nil
+        }
+        if let resultToResume {
+            self.resume(continuation, with: resultToResume)
+        }
+    }
+
+    func setObservation(_ observation: NSKeyValueObservation) {
+        let alreadyFinished: Bool = self.lock.withLockUnchecked { _ in
+            if self.resumed { return true }
+            self.observation = observation
+            return false
+        }
+        if alreadyFinished {
+            observation.invalidate()
+        }
+    }
+
+    func setTimeoutTask(_ task: Task<Void, Never>) {
+        let alreadyFinished: Bool = self.lock.withLockUnchecked { _ in
+            if self.resumed { return true }
+            self.timeoutTask = task
+            return false
+        }
+        if alreadyFinished {
+            task.cancel()
+        }
+    }
+
+    func finish(_ result: Result<Void, Error>) {
+        let cleanup: (CheckedContinuation<Void, Error>?, NSKeyValueObservation?, Task<Void, Never>?)? = self.lock.withLockUnchecked { _ in
+            guard !self.resumed else { return nil }
+            self.resumed = true
+            let observationToInvalidate = self.observation
+            self.observation = nil
+            let taskToCancel = self.timeoutTask
+            self.timeoutTask = nil
+            let continuationToResume = self.continuation
+            if continuationToResume != nil {
+                self.continuation = nil
+            } else {
+                self.pendingResult = result
+            }
+            return (continuationToResume, observationToInvalidate, taskToCancel)
+        }
+        guard let (continuationToResume, observationToInvalidate, taskToCancel) = cleanup else { return }
+        observationToInvalidate?.invalidate()
+        taskToCancel?.cancel()
+        if let continuationToResume {
+            self.resume(continuationToResume, with: result)
+        }
+    }
+
+    private func resume(_ continuation: CheckedContinuation<Void, Error>, with result: Result<Void, Error>) {
+        switch result {
+        case .success:
+            continuation.resume()
+        case let .failure(error):
+            continuation.resume(throwing: error)
         }
     }
 }

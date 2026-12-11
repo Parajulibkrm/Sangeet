@@ -148,18 +148,19 @@ struct LibraryView: View {
     }
 
     private var filteredItems: [LibraryItem] {
-        let uploads = self.viewModel.uploadedSongsPlaylist.map { [LibraryItem.uploadedSongs($0)] } ?? []
-        let playlists = self.viewModel.playlists.map(LibraryItem.playlist)
-        let albums = self.viewModel.albums.map(LibraryItem.album)
-        let artists = self.viewModel.artists.map(LibraryItem.artist)
-        let podcasts = self.viewModel.podcastShows.map(LibraryItem.podcast)
         switch self.selectedFilter {
-        case .all: return uploads + playlists + albums + artists + podcasts
-        case .playlists: return playlists
-        case .albums: return albums
-        case .uploads: return uploads
-        case .artists: return artists
-        case .podcasts: return podcasts
+        case .all:
+            let uploads = self.viewModel.uploadedSongsPlaylist.map { [LibraryItem.uploadedSongs($0)] } ?? []
+            let playlists = self.viewModel.playlists.map(LibraryItem.playlist)
+            let albums = self.viewModel.albums.map(LibraryItem.album)
+            let artists = self.viewModel.artists.map(LibraryItem.artist)
+            let podcasts = self.viewModel.podcastShows.map(LibraryItem.podcast)
+            return uploads + playlists + albums + artists + podcasts
+        case .playlists: return self.viewModel.playlists.map(LibraryItem.playlist)
+        case .albums: return self.viewModel.albums.map(LibraryItem.album)
+        case .uploads: return self.viewModel.uploadedSongsPlaylist.map { [LibraryItem.uploadedSongs($0)] } ?? []
+        case .artists: return self.viewModel.artists.map(LibraryItem.artist)
+        case .podcasts: return self.viewModel.podcastShows.map(LibraryItem.podcast)
         }
     }
 
@@ -204,7 +205,7 @@ struct LibraryView: View {
             self.navigationPath.append(item.navigationValue)
         } label: {
             VStack(alignment: isArtist ? .center : .leading, spacing: 8) {
-                CachedAsyncImage(url: item.thumbnailURL) { image in
+                CachedAsyncImage(url: item.thumbnailURL, targetSize: CGSize(width: self.libraryItemSize, height: self.libraryItemSize)) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     shape.fill(.quaternary)

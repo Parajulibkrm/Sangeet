@@ -1,6 +1,6 @@
 import Foundation
 
-package indirect enum YouTubeAskJSONValue: Equatable, Sendable {
+package enum YouTubeAskJSONValue: Equatable, Sendable {
     case object([String: YouTubeAskJSONValue])
     case array([YouTubeAskJSONValue])
     case string(String)

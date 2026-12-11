@@ -38,6 +38,7 @@ actor StreamResolver {
 
     private static let refusalTTL: TimeInterval = 600
     private static let premiumBackoff: TimeInterval = 300
+    private static let originalAudioTagMarker = Data([0x05]) + Data("acont".utf8) + Data([0x12, 0x08]) + Data("original".utf8)
 
     private let session: URLSession
     private var refusals: [RefusalKey: Date] = [:]
@@ -49,7 +50,7 @@ actor StreamResolver {
     private var warmTask: Task<Void, Never>?
 
     init() {
-        self.session = URLSession(configuration: APISessionConfiguration.make())
+        self.session = APISessionConfiguration.sharedSession
     }
 
     // MARK: - Public API
@@ -490,7 +491,8 @@ actor StreamResolver {
             )
             let text = String(decoding: data, as: UTF8.self)
             let isPremium = text.contains("YOUTUBE_PREMIUM_LOGO")
-                || ((try? Self.tooltipSaysPremium(JSON(data: data))) ?? false)
+                || (text.range(of: "premium", options: .caseInsensitive) != nil
+                    && ((try? Self.tooltipSaysPremium(JSON(data: data))) ?? false))
             self.cachedIsPremium = isPremium
             self.premiumBackoffUntil = nil
             return isPremium
@@ -637,7 +639,7 @@ actor StreamResolver {
     /// `acont=original` for the original audio track.
     private static func isOriginal(_ xtags: String?) -> Bool {
         guard let xtags else { return false }
-        let pair = Data([0x05]) + Data("acont".utf8) + Data([0x12, 0x08]) + Data("original".utf8)
+        let pair = Self.originalAudioTagMarker
         guard let decoded = Self.base64URLDecode(xtags), decoded.count >= pair.count else { return false }
         return (0 ... decoded.count - pair.count).contains {
             decoded[$0 ..< $0 + pair.count] == pair

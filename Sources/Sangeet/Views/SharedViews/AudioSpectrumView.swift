@@ -5,6 +5,9 @@ import SwiftUI
 struct AudioSpectrumView: View {
     var isActive: Bool = true
 
+    @State private var isObservingSpectrum = false
+    @State private var isSpectrumVisible = false
+
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !self.isActive)) { timeline in
             let bands = AudioSpectrumState.shared.readBands()
@@ -22,11 +25,27 @@ struct AudioSpectrumView: View {
             .animation(.easeOut(duration: 0.08), value: timeline.date)
         }
         .onAppear {
-            AudioSpectrumState.shared.beginObserving()
+            self.isSpectrumVisible = true
+            self.syncSpectrumObservation(visible: true)
         }
         .onDisappear {
-            AudioSpectrumState.shared.endObserving()
+            self.isSpectrumVisible = false
+            self.syncSpectrumObservation(visible: false)
+        }
+        .onChange(of: self.isActive) { _, _ in
+            self.syncSpectrumObservation(visible: self.isSpectrumVisible)
         }
         .accessibilityHidden(true)
+    }
+
+    private func syncSpectrumObservation(visible: Bool) {
+        let shouldObserve = visible && self.isActive
+        if shouldObserve, !self.isObservingSpectrum {
+            AudioSpectrumState.shared.beginObserving()
+            self.isObservingSpectrum = true
+        } else if !shouldObserve, self.isObservingSpectrum {
+            AudioSpectrumState.shared.endObserving()
+            self.isObservingSpectrum = false
+        }
     }
 }

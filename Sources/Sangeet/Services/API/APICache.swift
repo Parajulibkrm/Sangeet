@@ -19,9 +19,24 @@ final class APICache {
 
     // JSON values are stored as serialized UTF-8 Data rather than decoded
     // enum/dictionary trees, which would otherwise burn tens of MB of heap.
+    // Large Data / JSON payloads are LZFSE-compressed on write.
     private enum StoredValue {
         case value(any Sendable)
-        case jsonData(Data)
+        case jsonData(Data, compressed: Bool)
+        case rawData(Data, compressed: Bool)
+
+        var byteCount: Int {
+            switch self {
+            case let .value(value):
+                if let data = value as? Data { return data.count }
+                if let string = value as? String { return string.utf8.count }
+                return 0
+            case let .jsonData(data, _):
+                return data.count
+            case let .rawData(data, _):
+                return data.count
+            }
+        }
     }
 
     private struct Entry {
@@ -32,6 +47,21 @@ final class APICache {
     }
 
     private static let maxEntries = 16
+    private static let maxTotalBytes = 8 * 1024 * 1024
+    private static let compressionThreshold = 4096
+
+    private static func compressedIfNeeded(_ data: Data) -> (payload: Data, compressed: Bool) {
+        guard data.count > Self.compressionThreshold,
+              let compressed = try? (data as NSData).compressed(using: .lzfse) as Data,
+              compressed.count < data.count
+        else { return (data, false) }
+        return (compressed, true)
+    }
+
+    private static func decompressedIfNeeded(_ data: Data, compressed: Bool) -> Data {
+        guard compressed else { return data }
+        return (try? (data as NSData).decompressed(using: .lzfse) as Data) ?? data
+    }
 
     private var entries: [String: Entry] = [:]
     private var invalidations: [String: ContinuousClock.Instant] = [:]
@@ -52,9 +82,34 @@ final class APICache {
         switch entry.value {
         case let .value(value):
             return value as? Value
-        case let .jsonData(data):
-            guard Value.self == JSON.self, let json = try? JSON(data: data) else { return nil }
+        case let .jsonData(data, compressed):
+            guard Value.self == JSON.self else { return nil }
+            let decompressed = Self.decompressedIfNeeded(data, compressed: compressed)
+            guard let json = try? JSON(data: decompressed) else { return nil }
             return (json as Any) as? Value
+        case let .rawData(data, compressed):
+            guard Value.self == Data.self else { return nil }
+            let decompressed = Self.decompressedIfNeeded(data, compressed: compressed)
+            return (decompressed as Any) as? Value
+        }
+    }
+
+    func getRawJSONData(_ key: String) -> Data? {
+        guard var entry = self.entries[key] else { return nil }
+        let now = ContinuousClock.now
+        guard entry.expiresAt > now else {
+            self.entries[key] = nil
+            return nil
+        }
+        entry.lastAccessed = now
+        self.entries[key] = entry
+        switch entry.value {
+        case let .value(value):
+            return value as? Data
+        case let .jsonData(data, compressed):
+            return Self.decompressedIfNeeded(data, compressed: compressed)
+        case let .rawData(data, compressed):
+            return Self.decompressedIfNeeded(data, compressed: compressed)
         }
     }
 
@@ -68,12 +123,47 @@ final class APICache {
         {
             self.entries[oldest] = nil
         }
-        let stored: StoredValue = if let json = (value as Any) as? JSON, let data = try? json.data() {
-            .jsonData(data)
+        let stored: StoredValue
+        if let json = (value as Any) as? JSON, let data = try? json.data() {
+            let compressed = Self.compressedIfNeeded(data)
+            stored = .jsonData(compressed.payload, compressed: compressed.compressed)
+        } else if let data = (value as Any) as? Data {
+            let compressed = Self.compressedIfNeeded(data)
+            stored = .rawData(compressed.payload, compressed: compressed.compressed)
         } else {
-            .value(value)
+            stored = .value(value)
         }
         self.entries[key] = Entry(value: stored, requestedAt: requestedAt, expiresAt: now + .seconds(ttl), lastAccessed: now)
+        self.evictToFitByteBudget(keeping: key)
+    }
+
+    func setRawJSONData(_ key: String, data: Data, ttl: TimeInterval, requestedAt: ContinuousClock.Instant = .now) {
+        let invalidated = self.invalidations.contains { key.hasPrefix($0.key) && $0.value >= requestedAt }
+        guard !invalidated, (self.entries[key]?.requestedAt ?? requestedAt) <= requestedAt else { return }
+        let now = ContinuousClock.now
+        self.entries = self.entries.filter { $0.value.expiresAt > now }
+        if self.entries[key] == nil, self.entries.count >= Self.maxEntries,
+           let oldest = self.entries.min(by: { $0.value.lastAccessed < $1.value.lastAccessed })?.key
+        {
+            self.entries[oldest] = nil
+        }
+        let compressed = Self.compressedIfNeeded(data)
+        let stored: StoredValue = .jsonData(compressed.payload, compressed: compressed.compressed)
+        self.entries[key] = Entry(value: stored, requestedAt: requestedAt, expiresAt: now + .seconds(ttl), lastAccessed: now)
+        self.evictToFitByteBudget(keeping: key)
+    }
+
+    private func evictToFitByteBudget(keeping protectedKey: String) {
+        var totalBytes = self.entries.values.reduce(0) { $0 + $1.value.byteCount }
+        guard totalBytes > Self.maxTotalBytes else { return }
+        let leastRecentlyAccessed = self.entries
+            .sorted { $0.value.lastAccessed < $1.value.lastAccessed }
+            .map(\.key)
+        for candidateKey in leastRecentlyAccessed where candidateKey != protectedKey {
+            if totalBytes <= Self.maxTotalBytes { break }
+            guard let removed = self.entries.removeValue(forKey: candidateKey) else { continue }
+            totalBytes -= removed.value.byteCount
+        }
     }
 
     func pruneExpired() {

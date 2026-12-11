@@ -77,7 +77,10 @@ struct MainWindow: View {
     }
 
     @ViewBuilder private var content: some View {
-        if self.auth.isCookieRestoreUnavailable {
+        if self.model.isMainWindowHidden {
+            Color.clear
+                .frame(minWidth: MainWindowLayout.minimumWidth, minHeight: MainWindowLayout.minimumHeight)
+        } else if self.auth.isCookieRestoreUnavailable {
             SignInRequiredView(
                 title: String(localized: "Sign-In Temporarily Unavailable"),
                 message: String(localized: "Sangeet could not read saved sign-in data. Retry to restore your session.")

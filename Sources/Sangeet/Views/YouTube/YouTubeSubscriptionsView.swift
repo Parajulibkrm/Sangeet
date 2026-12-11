@@ -33,7 +33,7 @@ struct YouTubeSubscriptionsView: View {
 
     private func channelRail(_ channels: [YouTubeChannel]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 16) {
+            LazyHStack(spacing: 16) {
                 ForEach(channels) { channel in
                     NavigationLink(value: YouTubeRoute.channel(channelId: channel.channelId)) {
                         VStack(spacing: 6) {

@@ -17,6 +17,8 @@ struct KasetApp: App {
         self.model = MainWindowModel(services: self.services)
         self.appDelegate.playerService = self.services.player
         self.appDelegate.scrobblingCoordinator = self.services.scrobbling
+        self.appDelegate.syncedLyricsService = self.services.syncedLyrics
+        self.appDelegate.mainWindowModel = self.model
     }
 
     var body: some Scene {
@@ -104,7 +106,7 @@ struct KasetApp: App {
         if self.settings.appExperience.includesMusic, !self.settings.useLegacyMacOS15UI, #available(macOS 26.0, *),
            !FoundationModelsService.shared.isWarmedUp
         {
-            await FoundationModelsService.shared.warmup()
+            FoundationModelsService.shared.refreshAvailability()
         }
     }
 

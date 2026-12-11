@@ -93,10 +93,7 @@ struct DiscordRPCPrefs: Codable, Equatable, Sendable {
     /// Stable string representation used in the service change signature, so
     /// any settings tweak immediately pushes an updated card to Discord.
     var signature: String {
-        if let data = try? JSONEncoder().encode(self), let string = String(data: data, encoding: .utf8) {
-            return string
-        }
-        return [
+        [
             String(self.showWhenPaused), String(self.hideDetails), self.appName, self.customClientID,
             self.statusDisplay.rawValue, self.line1.rawValue, self.line2.rawValue, self.line3.rawValue,
             String(self.showArtwork), String(self.showProgress), String(self.clickableLink), String(self.showListenButton),
@@ -458,6 +455,7 @@ final class DiscordRPCService {
     private var lastVideoId: String?
     private var lastReportedProgress: TimeInterval = 0
     private var lastReportedAt: ContinuousClock.Instant?
+    private var hasSentActivity = false
 
     init(player: PlayerService, settingsManager: SettingsManager = .shared) {
         self.player = player
@@ -474,12 +472,13 @@ final class DiscordRPCService {
 
     private func observe() {
         withObservationTracking {
-            _ = self.settingsManager.discordRPCEnabled
-            _ = self.settingsManager.discordRPCPrefs
-            _ = self.player.currentTrack
-            _ = self.player.state
-            _ = self.player.progress
-            _ = self.player.duration
+            if self.settingsManager.discordRPCEnabled {
+                _ = self.settingsManager.discordRPCPrefs
+                _ = self.player.currentTrack
+                _ = self.player.state
+                _ = self.player.progress
+                _ = self.player.duration
+            }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -530,6 +529,7 @@ final class DiscordRPCService {
         self.lastVideoId = track.videoId
         self.lastReportedProgress = self.player.progress
         self.lastReportedAt = .now
+        self.hasSentActivity = true
         let effectiveClientID = prefs.effectiveClientID
         Task { [weak self] in await self?.client.send(jsonPayload: payload, clientID: effectiveClientID) }
     }
@@ -540,6 +540,8 @@ final class DiscordRPCService {
         self.lastVideoId = nil
         self.lastReportedAt = nil
         self.lastReportedProgress = 0
+        guard self.hasSentActivity else { return }
+        self.hasSentActivity = false
         guard hadActivity, let payload = DiscordIPCFraming.buildClearPayload(pid: self.pid) else {
             Task { [weak self] in await self?.client.disconnect() }
             return

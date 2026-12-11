@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreGraphics
 import Foundation
+import os
 
 /// Observable mirror of `NativeYouTubePlayer.isAudioOnlyMode` so SwiftUI
 /// views can react to YouTube audio-only mode without observing the
@@ -397,6 +398,8 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
             let options: [String: Any] = headers.isEmpty ? [:] : ["AVURLAssetHTTPHeaderFieldsKey": headers]
             let asset = AVURLAsset(url: stream.streamURL, options: options)
             let item = AVPlayerItem(asset: asset)
+            item.preferredForwardBufferDuration = 15
+            item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
             item.preferredMaximumResolution = VideoStreamResolver.maxResolution(
                 forQualityLevel: self.currentQuality
             )
@@ -432,21 +435,39 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
     }
 
     private func waitUntilReady(_ item: AVPlayerItem) async throws {
-        for _ in 0 ..< 200 {
-            try Task.checkCancellation()
-            switch item.status {
-            case .readyToPlay:
-                return
-            case .failed:
-                throw item.error ?? InternalFailure.readyTimeout
-            case .unknown:
-                break
-            @unknown default:
-                break
+        let box = YouTubePlayerItemReadyBox()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                box.setContinuation(continuation)
+                if box.isFinished { return }
+                let observation = Self.observeItemStatusValue(of: item) { status, error in
+                    switch status {
+                    case .readyToPlay:
+                        box.finish(.success(()))
+                    case .failed:
+                        if let error {
+                            box.finish(.failure(error))
+                        } else {
+                            box.finish(.failure(InternalFailure.readyTimeout))
+                        }
+                    case .unknown:
+                        break
+                    @unknown default:
+                        break
+                    }
+                }
+                box.setObservation(observation)
+                if box.isFinished { return }
+                let timeoutTask = Task {
+                    try? await Task.sleep(for: .seconds(20))
+                    guard !Task.isCancelled else { return }
+                    box.finish(.failure(InternalFailure.readyTimeout))
+                }
+                box.setTimeoutTask(timeoutTask)
             }
-            try await Task.sleep(for: .milliseconds(100))
+        } onCancel: {
+            box.finish(.failure(CancellationError()))
         }
-        throw InternalFailure.readyTimeout
     }
 
     private func applyMediaSelections(to item: AVPlayerItem) {
@@ -701,6 +722,16 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
         }
     }
 
+    private nonisolated static func observeItemStatusValue(
+        of item: AVPlayerItem,
+        handler: @escaping @Sendable (AVPlayerItem.Status, NSError?) -> Void
+    ) -> NSKeyValueObservation {
+        item.observe(\.status, options: [.initial, .new]) { observedItem, _ in
+            let error = observedItem.error.map { $0 as NSError }
+            handler(observedItem.status, error)
+        }
+    }
+
     private func installItemStatusObservation(_ item: AVPlayerItem) {
         self.itemStatusObservation?.invalidate()
         self.itemStatusObservation = Self.observeItemStatus(of: item) { [weak self, weak item] in
@@ -738,7 +769,7 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
             forInterval: CMTime(value: 500, timescale: 1000),
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.handlePeriodicTick()
             }
         }
@@ -771,7 +802,7 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
             let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
                 let item = notification.object as? AVPlayerItem
                 let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
-                Task { @MainActor in
+                MainActor.assumeIsolated {
                     self?.handleItemNotification(kind: kind, item: item, error: error)
                 }
             }
@@ -798,6 +829,97 @@ final class NativeYouTubePlayer: NSObject, YouTubeWatchPlaybackControlling {
             self.emitUpdate()
         default:
             break
+        }
+    }
+}
+
+/// Exactly-once resumption state for `NativeYouTubePlayer.waitUntilReady`.
+/// The KVO callback, the 20-second timeout task, and task cancellation can
+/// all race to finish the wait; the lock guarantees the checked continuation
+/// is resumed exactly once, and that the KVO token and timeout task are
+/// cleaned up immediately (including when cleanup wins the race against
+/// registration, in which case registration performs the cleanup itself).
+private final class YouTubePlayerItemReadyBox: @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private var resumed = false
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var pendingResult: Result<Void, Error>?
+    private var observation: NSKeyValueObservation?
+    private var timeoutTask: Task<Void, Never>?
+
+    var isFinished: Bool {
+        self.lock.withLock { _ in self.resumed }
+    }
+
+    func setContinuation(_ continuation: CheckedContinuation<Void, Error>) {
+        let resultToResume: Result<Void, Error>? = self.lock.withLockUnchecked { _ in
+            if let pendingResult = self.pendingResult {
+                self.pendingResult = nil
+                return pendingResult
+            }
+            if self.resumed {
+                return .failure(CancellationError())
+            }
+            self.continuation = continuation
+            return nil
+        }
+        if let resultToResume {
+            self.resume(continuation, with: resultToResume)
+        }
+    }
+
+    func setObservation(_ observation: NSKeyValueObservation) {
+        let alreadyFinished: Bool = self.lock.withLockUnchecked { _ in
+            if self.resumed { return true }
+            self.observation = observation
+            return false
+        }
+        if alreadyFinished {
+            observation.invalidate()
+        }
+    }
+
+    func setTimeoutTask(_ task: Task<Void, Never>) {
+        let alreadyFinished: Bool = self.lock.withLockUnchecked { _ in
+            if self.resumed { return true }
+            self.timeoutTask = task
+            return false
+        }
+        if alreadyFinished {
+            task.cancel()
+        }
+    }
+
+    func finish(_ result: Result<Void, Error>) {
+        let cleanup: (CheckedContinuation<Void, Error>?, NSKeyValueObservation?, Task<Void, Never>?)? = self.lock.withLockUnchecked { _ in
+            guard !self.resumed else { return nil }
+            self.resumed = true
+            let observationToInvalidate = self.observation
+            self.observation = nil
+            let taskToCancel = self.timeoutTask
+            self.timeoutTask = nil
+            let continuationToResume = self.continuation
+            if continuationToResume != nil {
+                self.continuation = nil
+            } else {
+                self.pendingResult = result
+            }
+            return (continuationToResume, observationToInvalidate, taskToCancel)
+        }
+        guard let (continuationToResume, observationToInvalidate, taskToCancel) = cleanup else { return }
+        observationToInvalidate?.invalidate()
+        taskToCancel?.cancel()
+        if let continuationToResume {
+            self.resume(continuationToResume, with: result)
+        }
+    }
+
+    private func resume(_ continuation: CheckedContinuation<Void, Error>, with result: Result<Void, Error>) {
+        switch result {
+        case .success:
+            continuation.resume()
+        case let .failure(error):
+            continuation.resume(throwing: error)
         }
     }
 }

@@ -116,10 +116,12 @@ final class ScrobblingCoordinator {
     private func observe(_ token: UUID) {
         guard self.observation == token else { return }
         withObservationTracking {
-            _ = self.player.currentTrack
-            _ = (self.player.isPlaying, self.player.progress, self.player.duration)
-            _ = (self.player.playbackStateVideoId, self.player.playbackStateObservationSequence)
-            _ = self.eligibleServices.count
+            let hasEligible = !self.eligibleServices.isEmpty
+            if hasEligible {
+                _ = self.player.currentTrack
+                _ = (self.player.isPlaying, self.player.progress, self.player.duration)
+                _ = (self.player.playbackStateVideoId, self.player.playbackStateObservationSequence)
+            }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.observation == token else { return }

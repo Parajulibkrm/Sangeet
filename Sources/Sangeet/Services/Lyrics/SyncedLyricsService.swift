@@ -6,12 +6,42 @@ import Observation
 final class SyncedLyricsService {
     var currentLyrics: LyricResult = .unavailable
     private(set) var isLoading = false
+    private static let maxCacheEntries = 32
+
     private let providers: [any LyricsProvider]
     private var cache: [String: LyricResult] = [:]
+    private var cacheOrder: [String] = []
     private var request: UUID?
 
     init(providers: [any LyricsProvider] = [LRCLibProvider()]) {
         self.providers = providers
+    }
+
+    func trimCache(keeping videoId: String?) {
+        if let videoId, let kept = self.cache[videoId] {
+            self.cache = [videoId: kept]
+            self.cacheOrder = [videoId]
+        } else {
+            self.cache.removeAll()
+            self.cacheOrder.removeAll()
+        }
+    }
+
+    private func cachedResult(for videoId: String) -> LyricResult? {
+        guard let result = self.cache[videoId] else { return nil }
+        self.cacheOrder.removeAll { $0 == videoId }
+        self.cacheOrder.append(videoId)
+        return result
+    }
+
+    private func storeInCache(_ result: LyricResult, for videoId: String) {
+        self.cache[videoId] = result
+        self.cacheOrder.removeAll { $0 == videoId }
+        self.cacheOrder.append(videoId)
+        while self.cacheOrder.count > Self.maxCacheEntries {
+            let oldest = self.cacheOrder.removeFirst()
+            self.cache[oldest] = nil
+        }
     }
 
     func load(_ track: Song, client: any YTMusicClientProtocol) async {
@@ -64,7 +94,7 @@ final class SyncedLyricsService {
     }
 
     private func fetch(_ info: LyricsSearchInfo, request: UUID) async {
-        let cached = self.cache[info.videoId]
+        let cached = self.cachedResult(for: info.videoId)
         if let cached {
             self.currentLyrics = cached
         }
@@ -84,7 +114,7 @@ final class SyncedLyricsService {
         } else {
             best
         }
-        self.cache[info.videoId] = result
+        self.storeInCache(result, for: info.videoId)
         self.currentLyrics = result
     }
 
@@ -94,7 +124,7 @@ final class SyncedLyricsService {
         }
         let result: LyricResult = lyrics.isAvailable ? .plain(lyrics) : .unavailable
         self.currentLyrics = result
-        self.cache[videoId] = result
+        self.storeInCache(result, for: videoId)
     }
 
     private func bestResult(for info: LyricsSearchInfo) async -> LyricResult {

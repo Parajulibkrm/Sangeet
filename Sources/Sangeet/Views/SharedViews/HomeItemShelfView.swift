@@ -21,6 +21,7 @@ final class HomeItemShelfView: NSView {
 
     static let itemSpacing: CGFloat = 16
     static let pageFraction: CGFloat = 0.85
+    private static let viewportPreloadMargin: CGFloat = 240
 
     let scrollView = NSScrollView()
     let leftArrow = HomeItemShelfArrowView(side: .left)
@@ -76,6 +77,7 @@ final class HomeItemShelfView: NSView {
         }
         self.scrollGeometryDidChange()
         self.observeLikes(force: true)
+        self.updateCellVisibility()
     }
 
     func removeObservers() {
@@ -157,12 +159,14 @@ final class HomeItemShelfView: NSView {
         }
         while self.cells.count < self.configuration.items.count {
             let cell = HomeItemCell(frame: .zero)
+            cell.setInViewport(false)
             self.documentView.addSubview(cell)
             self.cells.append(cell)
         }
         self.documentView.clearHover()
         self.configureCells()
         self.layoutCells()
+        self.updateCellVisibility()
         self.updateOverflow()
         self.documentView.refreshHoverFromMouseLocation()
     }
@@ -187,6 +191,16 @@ final class HomeItemShelfView: NSView {
         self.observeLikes(force: false)
     }
 
+    private func updateCellVisibility() {
+        let visible = self.scrollView.contentView.bounds
+        guard visible.width > 0 else { return }
+        let minX = visible.minX - Self.viewportPreloadMargin
+        let maxX = visible.maxX + Self.viewportPreloadMargin
+        for cell in self.cells {
+            cell.setInViewport(cell.frame.maxX >= minX && cell.frame.minX <= maxX)
+        }
+    }
+
     private func layoutCells() {
         self.isLayingOutCells = true
         defer { self.isLayingOutCells = false }
@@ -207,6 +221,7 @@ final class HomeItemShelfView: NSView {
         let x = self.configuration.isRightToLeft ? maxX - self.leadingOffset : self.leadingOffset
         clipView.scroll(to: NSPoint(x: x, y: clipView.bounds.minY))
         self.scrollView.reflectScrolledClipView(clipView)
+        self.updateCellVisibility()
     }
 
     private func scrollGeometryDidChange() {
@@ -221,6 +236,7 @@ final class HomeItemShelfView: NSView {
         }
         self.updateOverflow()
         self.documentView.refreshHoverFromMouseLocation()
+        self.updateCellVisibility()
     }
 
     private func updateOverflow() {

@@ -5,7 +5,7 @@ import JavaScriptCore
 /// yt-dlp's EJS solver (0.8.0) running in JavaScriptCore — no Node or yt-dlp.
 ///
 /// The player script is preprocessed once per player version and cached on disk.
-/// The JSContext is released after 20 seconds idle so its heap drops to zero
+/// The JSContext is released after 10 seconds idle so its heap drops to zero
 /// between songs.
 actor JSCChallengeSolver {
     static let shared = JSCChallengeSolver()
@@ -18,7 +18,7 @@ actor JSCChallengeSolver {
 
     private static let playerTTL: TimeInterval = 3600
     private static let failureBackoff: TimeInterval = 600
-    private static let idleTimeout: Duration = .seconds(20)
+    private static let idleTimeout: Duration = .seconds(10)
 
     private let session: URLSession
     private var prepared: Prepared?
@@ -29,7 +29,7 @@ actor JSCChallengeSolver {
     private var idleGeneration = 0
 
     init() {
-        self.session = URLSession(configuration: APISessionConfiguration.make())
+        self.session = APISessionConfiguration.sharedSession
     }
 
     // MARK: - Public API
@@ -126,6 +126,9 @@ actor JSCChallengeSolver {
         try preprocessed.write(to: scriptFile, atomically: true, encoding: .utf8)
         try String(sts).write(to: stsFile, atomically: true, encoding: .utf8)
         // The loaded context (if any) holds the previous player's functions.
+        if let context = self.jsContext {
+            Self.collectGarbage(in: context)
+        }
         self.jsContext = nil
         self.loadedPlayerId = nil
         DiagnosticsLogger.player.info("player \(playerId, privacy: .public) preprocessed")
@@ -210,25 +213,37 @@ actor JSCChallengeSolver {
     /// Parses `base.js` with EJS (`jsc` type "player") and returns the standalone
     /// preprocessed solver script.
     private static func preprocess(baseJs: String, lib: String, core: String) throws -> String {
-        guard let context = JSContext() else {
-            throw StreamResolutionError.solverUnavailable("couldn't create a JS context")
+        var preprocessedResult: String?
+        try autoreleasepool {
+            guard let context = JSContext() else {
+                throw StreamResolutionError.solverUnavailable("couldn't create a JS context")
+            }
+            let input: JSON = [
+                "type": "player",
+                "player": .string(baseJs),
+                "requests": [],
+                "output_preprocessed": true,
+            ]
+            let inputString = String(decoding: try input.data(), as: UTF8.self)
+            let source = "\(lib)\nObject.assign(globalThis, lib);\n\(core)\nJSON.stringify(jsc(\(inputString)))"
+            let result = context.evaluateScript(source)
+            try Self.throwIfException(context, "preprocessing the player")
+            guard let text = result?.toString(), let data = text.data(using: .utf8),
+                  let json = try? JSON(data: data),
+                  let preprocessed = json["preprocessed_player"].string else {
+                throw StreamResolutionError.solverUnavailable("the solver returned no preprocessed player")
+            }
+            preprocessedResult = preprocessed
+            Self.collectGarbage(in: context)
         }
-        let input: JSON = [
-            "type": "player",
-            "player": .string(baseJs),
-            "requests": [],
-            "output_preprocessed": true,
-        ]
-        let inputString = String(decoding: try input.data(), as: UTF8.self)
-        let source = "\(lib)\nObject.assign(globalThis, lib);\n\(core)\nJSON.stringify(jsc(\(inputString)))"
-        let result = context.evaluateScript(source)
-        try Self.throwIfException(context, "preprocessing the player")
-        guard let text = result?.toString(), let data = text.data(using: .utf8),
-              let json = try? JSON(data: data),
-              let preprocessed = json["preprocessed_player"].string else {
+        guard let preprocessedResult else {
             throw StreamResolutionError.solverUnavailable("the solver returned no preprocessed player")
         }
-        return preprocessed
+        return preprocessedResult
+    }
+
+    private static func collectGarbage(in context: JSContext) {
+        JSGarbageCollect(context.jsGlobalContextRef)
     }
 
     private static func throwIfException(_ context: JSContext, _ action: String) throws {
@@ -261,6 +276,20 @@ actor JSCChallengeSolver {
 
     private func releaseContextIfIdle(generation: Int) {
         guard generation == self.idleGeneration else { return }
+        if let context = self.jsContext {
+            Self.collectGarbage(in: context)
+        }
+        self.jsContext = nil
+        self.loadedPlayerId = nil
+        self.idleTask = nil
+    }
+
+    func releaseContextNow() {
+        self.idleTask?.cancel()
+        self.idleGeneration += 1
+        if let context = self.jsContext {
+            Self.collectGarbage(in: context)
+        }
         self.jsContext = nil
         self.loadedPlayerId = nil
         self.idleTask = nil

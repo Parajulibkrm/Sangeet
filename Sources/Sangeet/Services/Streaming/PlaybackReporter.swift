@@ -27,7 +27,7 @@ actor PlaybackReporter {
     private var sessions: [String: SessionState] = [:]
 
     init() {
-        self.session = URLSession(configuration: APISessionConfiguration.make())
+        self.session = APISessionConfiguration.sharedSession
     }
 
     // MARK: - Public API

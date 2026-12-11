@@ -22,6 +22,7 @@ final class HomeItemCell: NSView {
     private var isLiked = false
     private var isLikeFocused = false
     private(set) var isHovered = false
+    private(set) var isInViewport = true
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -84,6 +85,22 @@ final class HomeItemCell: NSView {
         }
     }
 
+    func setInViewport(_ visible: Bool) {
+        guard visible != self.isInViewport else { return }
+        self.isInViewport = visible
+        if !visible {
+            self.artwork.clear()
+            self.overlays.clearText()
+            return
+        }
+        if self.window != nil, let card = self.card {
+            if !self.artwork.hasLoadedImage {
+                self.artwork.load(card.item, animated: false)
+            }
+            self.needsDisplay = true
+        }
+    }
+
     private func reload(sameItem: Bool) {
         guard let card else { return }
         self.setLikeFocused(self.isLikeFocused)
@@ -94,7 +111,11 @@ final class HomeItemCell: NSView {
         } else if self.isHovered {
             self.updatePlayOverlay()
         }
-        self.artwork.load(card.item, animated: !card.environment.accessibilityReduceMotion)
+        if self.isInViewport && self.window != nil {
+            self.artwork.load(card.item, animated: !card.environment.accessibilityReduceMotion)
+        } else {
+            self.artwork.clear()
+        }
         self.updateOverlays()
         self.needsLayout = true
         self.needsDisplay = true
@@ -112,14 +133,22 @@ final class HomeItemCell: NSView {
     }
 
     override func updateLayer() {
-        self.overlays.updateText(self.card, appearance: self.effectiveAppearance, scale: self.scale)
+        if self.isInViewport {
+            self.overlays.updateText(self.card, appearance: self.effectiveAppearance, scale: self.scale)
+        } else {
+            self.overlays.clearText()
+        }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if self.window == nil {
+            self.artwork.clear()
             self.overlays.clearText()
-        } else {
+        } else if self.isInViewport {
+            if let card = self.card, !self.artwork.hasLoadedImage {
+                self.artwork.load(card.item, animated: false)
+            }
             self.needsDisplay = true
         }
     }

@@ -162,7 +162,25 @@ final class NowPlayingManager {
         self.settings.mediaControlStyle == .skipForwardBackward
     }
 
+    /// Releases the cached artwork (and cancels its in-flight load) for
+    /// whichever route is not currently active, so switching between music
+    /// and video does not keep the unused route's image alive.
+    func trimUnusedArtwork() {
+        if self.routesToVideo {
+            self.cachedArtwork = nil
+            self.lastArtworkURL = nil
+            self.artworkTask?.cancel()
+            self.artworkTask = nil
+        } else {
+            self.cachedVideoArtwork = nil
+            self.lastVideoArtworkURL = nil
+            self.videoArtworkTask?.cancel()
+            self.videoArtworkTask = nil
+        }
+    }
+
     private func updateNowPlaying() {
+        self.trimUnusedArtwork()
         if self.routesToVideo {
             self.updateNowPlayingVideo()
             return
@@ -311,13 +329,17 @@ final class NowPlayingManager {
             _ = self.playerService?.state
             _ = self.playerService?.currentTrack
             _ = self.playerService?.duration
-            _ = self.playerService?.progress
+            if self.playerService?.state == .playing {
+                _ = self.playerService?.progress
+            }
             _ = self.activeVideoClaim
             _ = self.youtubePlayerService?.currentVideo
             _ = self.youtubePlayerService?.isPlaying
             _ = self.youtubePlayerService?.isPlaybackLoading
             _ = self.youtubePlayerService?.duration
-            _ = self.youtubePlayerService?.progress
+            if self.youtubePlayerService?.isPlaying == true {
+                _ = self.youtubePlayerService?.progress
+            }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.playbackObservation == observation else { return }

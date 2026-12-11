@@ -37,9 +37,13 @@ enum HomeItemCardArt {
     private static var symbols: [String: CGImage] = [:]
     private static let textImages: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 24 * 1024 * 1024
+        cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
+
+    static func trimMemoryCache() {
+        self.textImages.removeAllObjects()
+    }
 
     static func mayContainColorGlyphs(_ text: String) -> Bool {
         text.unicodeScalars.contains { scalar in
@@ -227,6 +231,19 @@ final class HomeItemArtworkLayers {
         self.refreshBackdrop(for: item)
         self.symbol = Self.placeholderSymbol(for: item)
         self.iconLayer.contents = HomeItemCardArt.placeholderIcon(self.symbol, scale: self.iconLayer.contentsScale)
+        self.iconLayer.isHidden = false
+    }
+
+    var hasLoadedImage: Bool {
+        self.imageLayer.contents != nil
+    }
+
+    func clear() {
+        self.loadTask?.cancel()
+        self.loadTask = nil
+        self.imageLayer.contents = nil
+        self.imageLayer.isHidden = true
+        self.gradientLayer.isHidden = false
         self.iconLayer.isHidden = false
     }
 

@@ -56,6 +56,10 @@ final class FloatingLyricsWindowController: NSObject, NSWindowDelegate {
         }
         self.saveFrame(panel.frame)
         panel.orderOut(nil)
+        panel.delegate = nil
+        panel.contentView = nil
+        self.panel = nil
+        self.hostingView = nil
         self.isVisible = false
         if self.pollLeaseAcquired {
             LyricsPollLease.release()

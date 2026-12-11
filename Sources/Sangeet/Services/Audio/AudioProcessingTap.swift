@@ -231,6 +231,23 @@ enum AudioProcessingTapFactory {
     }
 }
 
+/// Process-wide immutable FFT setup and Hann window, created once for the
+/// lifetime of the process and shared by every tap. The setup is treated as
+/// read-only after creation and is intentionally never destroyed.
+private final class SharedSpectrumFFT: @unchecked Sendable {
+    static let shared = SharedSpectrumFFT()
+
+    let setup: FFTSetup?
+    let hannWindow: UnsafePointer<Float>
+
+    private init() {
+        self.setup = vDSP_create_fftsetup(9, FFTRadix(kFFTRadix2))
+        let window = UnsafeMutablePointer<Float>.allocate(capacity: 512)
+        vDSP_hann_window(window, vDSP_Length(512), Int32(vDSP_HANN_NORM))
+        self.hannWindow = UnsafePointer(window)
+    }
+}
+
 /// Per-tap processing state. Owned by the tap for its whole lifetime; the
 /// callbacks for a single tap are serialized by AVFoundation.
 private final class TapContext: @unchecked Sendable {
@@ -244,42 +261,49 @@ private final class TapContext: @unchecked Sendable {
     private var lastEQ: EQSettings?
     private var lastSnapshot = AudioDSPState.Snapshot.passthrough
 
-    // Pre-allocated FFT scratch (allocated once in init; the render
-    // callback performs no heap allocations).
+    // FFT scratch is allocated lazily, only when a spectrum visualizer is
+    // actually observing (see `publishSpectrum`); the render callback
+    // performs no heap allocations. The FFT setup and Hann window are
+    // shared process-wide via `SharedSpectrumFFT`.
     private static let fftSize = 512
     private static let fftLog2Size: vDSP_Length = 9
-    private var fftSetup: FFTSetup?
-    private var fftReal: UnsafeMutablePointer<Float>
-    private var fftImag: UnsafeMutablePointer<Float>
-    private var fftMagnitudes: UnsafeMutablePointer<Float>
-    private var hannWindow: UnsafeMutablePointer<Float>
+    private var fftReal: UnsafeMutablePointer<Float>?
+    private var fftImag: UnsafeMutablePointer<Float>?
+    private var fftMagnitudes: UnsafeMutablePointer<Float>?
     private var bandScratch: [Float] = [Float](repeating: 0, count: AudioSpectrumState.bandCount)
     private var bandRanges: [(lower: Int, upper: Int)] = Array(repeating: (lower: 1, upper: 1), count: AudioSpectrumState.bandCount)
     private var lastBandSampleRate: Float = 0
 
+    // Reusable de-interleaving scratch for mono/stereo interleaved buffers,
+    // pre-allocated once here and only grown (once) if a larger-than-capacity
+    // callback ever arrives, instead of allocating on every callback.
+    private var interleavedLeft: UnsafeMutablePointer<Float>?
+    private var interleavedRight: UnsafeMutablePointer<Float>?
+    private var interleavedCapacity: Int = 0
+
     init(loudnessDB: Float?) {
         self.loudnessDB = loudnessDB
         self.filters = EQBand.defaultBands.map { BiquadFilter(band: $0) }
-        let size = Self.fftSize
-        self.fftReal = UnsafeMutablePointer<Float>.allocate(capacity: size / 2)
-        self.fftImag = UnsafeMutablePointer<Float>.allocate(capacity: size / 2)
-        self.fftMagnitudes = UnsafeMutablePointer<Float>.allocate(capacity: size / 2)
-        self.hannWindow = UnsafeMutablePointer<Float>.allocate(capacity: size)
-        self.fftReal.initialize(repeating: 0, count: size / 2)
-        self.fftImag.initialize(repeating: 0, count: size / 2)
-        self.fftMagnitudes.initialize(repeating: 0, count: size / 2)
-        vDSP_hann_window(self.hannWindow, vDSP_Length(size), Int32(vDSP_HANN_NORM))
-        self.fftSetup = vDSP_create_fftsetup(Self.fftLog2Size, FFTRadix(kFFTRadix2))
     }
 
     deinit {
-        if let fftSetup {
-            vDSP_destroy_fftsetup(fftSetup)
-        }
-        self.fftReal.deallocate()
-        self.fftImag.deallocate()
-        self.fftMagnitudes.deallocate()
-        self.hannWindow.deallocate()
+        self.fftReal?.deallocate()
+        self.fftImag?.deallocate()
+        self.fftMagnitudes?.deallocate()
+        self.interleavedLeft?.deallocate()
+        self.interleavedRight?.deallocate()
+    }
+
+    private func ensureInterleavedCapacity(_ frameCount: Int) {
+        guard frameCount > self.interleavedCapacity || self.interleavedLeft == nil || self.interleavedRight == nil else { return }
+        let capacity = max(frameCount, self.interleavedCapacity)
+        let newLeft = UnsafeMutablePointer<Float>.allocate(capacity: capacity)
+        let newRight = UnsafeMutablePointer<Float>.allocate(capacity: capacity)
+        self.interleavedLeft?.deallocate()
+        self.interleavedRight?.deallocate()
+        self.interleavedLeft = newLeft
+        self.interleavedRight = newRight
+        self.interleavedCapacity = capacity
     }
 
     func configure(sampleRate: Float, channelCount: Int, isFloat32: Bool, isNonInterleaved: Bool) {
@@ -287,6 +311,9 @@ private final class TapContext: @unchecked Sendable {
         self.channelCount = max(1, channelCount)
         self.isFloat32 = isFloat32
         self.isNonInterleaved = isNonInterleaved
+        if !isNonInterleaved {
+            self.ensureInterleavedCapacity(4096)
+        }
         let snapshot = AudioDSPState.shared.snapshot() ?? self.lastSnapshot
         self.lastSnapshot = snapshot
         self.apply(eq: snapshot.eq, force: true)
@@ -347,12 +374,32 @@ private final class TapContext: @unchecked Sendable {
     /// buffers, runs the real FFT, maps magnitudes logarithmically into
     /// 16 bands (60 Hz–16 kHz), and publishes normalized 0...1 values.
     private func publishSpectrum(bufferList: UnsafeMutablePointer<AudioBufferList>, frameCount: Int) {
-        guard let fftSetup, self.sampleRate > 0, frameCount > 0 else { return }
+        guard let fftSetup = SharedSpectrumFFT.shared.setup, self.sampleRate > 0, frameCount > 0 else { return }
         self.recomputeBandRangesIfNeeded()
 
         let size = Self.fftSize
         let half = size / 2
         let count = min(frameCount, size)
+
+        // Lazily allocate the per-tap FFT scratch only now that a spectrum
+        // visualizer is actually observing and publishing is happening.
+        if self.fftReal == nil {
+            let pointer = UnsafeMutablePointer<Float>.allocate(capacity: half)
+            pointer.initialize(repeating: 0, count: half)
+            self.fftReal = pointer
+        }
+        if self.fftImag == nil {
+            let pointer = UnsafeMutablePointer<Float>.allocate(capacity: half)
+            pointer.initialize(repeating: 0, count: half)
+            self.fftImag = pointer
+        }
+        if self.fftMagnitudes == nil {
+            let pointer = UnsafeMutablePointer<Float>.allocate(capacity: half)
+            pointer.initialize(repeating: 0, count: half)
+            self.fftMagnitudes = pointer
+        }
+        guard let fftReal = self.fftReal, let fftImag = self.fftImag, let fftMagnitudes = self.fftMagnitudes else { return }
+        let hannWindow = SharedSpectrumFFT.shared.hannWindow
         let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
         guard let firstBuffer = buffers.first, let firstData = firstBuffer.mData else { return }
         let channels = max(1, self.channelCount)
@@ -369,13 +416,13 @@ private final class TapContext: @unchecked Sendable {
             if oddIndex < count {
                 oddSample = self.monoSample(firstData: firstData, buffers: buffers, frame: oddIndex, channels: channels)
             }
-            self.fftReal[index] = evenSample * self.hannWindow[evenIndex]
-            self.fftImag[index] = oddSample * self.hannWindow[oddIndex]
+            fftReal[index] = evenSample * hannWindow[evenIndex]
+            fftImag[index] = oddSample * hannWindow[oddIndex]
         }
 
-        var splitComplex = DSPSplitComplex(realp: self.fftReal, imagp: self.fftImag)
+        var splitComplex = DSPSplitComplex(realp: fftReal, imagp: fftImag)
         vDSP_fft_zrip(fftSetup, &splitComplex, 1, Self.fftLog2Size, FFTDirection(kFFTDirection_Forward))
-        vDSP_zvabs(&splitComplex, 1, self.fftMagnitudes, 1, vDSP_Length(half))
+        vDSP_zvabs(&splitComplex, 1, fftMagnitudes, 1, vDSP_Length(half))
 
         for band in 0 ..< AudioSpectrumState.bandCount {
             let range = self.bandRanges[band]
@@ -383,7 +430,7 @@ private final class TapContext: @unchecked Sendable {
             let upper = min(half, max(lower + 1, range.upper))
             var peak: Float = 0
             for bin in lower ..< upper {
-                let magnitude = self.fftMagnitudes[bin]
+                let magnitude = fftMagnitudes[bin]
                 if magnitude > peak { peak = magnitude }
             }
             // Normalize: a full-scale component lands near N/4 after the
@@ -431,18 +478,18 @@ private final class TapContext: @unchecked Sendable {
 
     private func processNonInterleaved(bufferList: UnsafeMutablePointer<AudioBufferList>, frameCount: Int, applyEQ: Bool, gain: Float) {
         let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
-        var channelPointers: [UnsafeMutablePointer<Float>] = []
-        channelPointers.reserveCapacity(buffers.count)
-        for buffer in buffers {
-            guard let pointer = buffer.mData?.assumingMemoryBound(to: Float.self) else { return }
-            channelPointers.append(pointer)
-        }
-        guard let left = channelPointers.first else { return }
+        guard let firstBuffer = buffers.first,
+              let left = firstBuffer.mData?.assumingMemoryBound(to: Float.self)
+        else { return }
+        let right: UnsafeMutablePointer<Float>? = buffers.count > 1
+            ? buffers[1].mData?.assumingMemoryBound(to: Float.self)
+            : nil
 
         if applyEQ {
-            self.runFilters(left: left, right: channelPointers.count > 1 ? channelPointers[1] : nil, frameCount: frameCount)
+            self.runFilters(left: left, right: right, frameCount: frameCount)
         }
-        for pointer in channelPointers {
+        for buffer in buffers {
+            guard let pointer = buffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
             Self.applyGainAndLimit(pointer, sampleCount: frameCount, stride: 1, gain: gain)
         }
     }
@@ -453,14 +500,13 @@ private final class TapContext: @unchecked Sendable {
         let channels = max(1, self.channelCount)
 
         if applyEQ {
-            let left = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
-            defer { left.deallocate() }
+            self.ensureInterleavedCapacity(frameCount)
+            guard let left = self.interleavedLeft else { return }
             for index in 0 ..< frameCount {
                 left[index] = base[index * channels]
             }
             if channels > 1 {
-                let right = UnsafeMutablePointer<Float>.allocate(capacity: frameCount)
-                defer { right.deallocate() }
+                guard let right = self.interleavedRight else { return }
                 for index in 0 ..< frameCount {
                     right[index] = base[index * channels + 1]
                 }
@@ -480,9 +526,19 @@ private final class TapContext: @unchecked Sendable {
     }
 
     private static func applyGainAndLimit(_ samples: UnsafeMutablePointer<Float>, sampleCount: Int, stride: Int, gain: Float) {
+        guard sampleCount > 0 else { return }
+        if gain != 1 {
+            var scaledGain = gain
+            vDSP_vsmul(samples, vDSP_Stride(stride), &scaledGain, samples, vDSP_Stride(stride), vDSP_Length(sampleCount))
+        }
+        var peak: Float = 0
+        vDSP_maxmgv(samples, vDSP_Stride(stride), &peak, vDSP_Length(sampleCount))
+        guard peak > 0.95 else { return }
+        // The buffer has already been scaled by `gain` via `vDSP_vsmul`
+        // above, so the soft limiter runs on the gained samples directly.
         for index in 0 ..< sampleCount {
             let offset = index * stride
-            samples[offset] = self.softLimit(samples[offset] * gain)
+            samples[offset] = self.softLimit(samples[offset])
         }
     }
 

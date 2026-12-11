@@ -45,7 +45,7 @@ struct SimplePlaylistDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 self.header(detail)
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(detail.tracks.enumerated()), id: \.offset) { index, track in
                         self.row(track, index: index, in: detail.tracks)
                         Divider().opacity(0.2)
@@ -133,7 +133,7 @@ struct SimplePlaylistDetailView: View {
     }
 
     private static func artwork(_ url: URL?, size: CGFloat, radius: CGFloat) -> some View {
-        AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
+        CachedAsyncImage(url: url, targetSize: CGSize(width: size, height: size)) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
             .frame(width: size, height: size)
             .clipShape(.rect(cornerRadius: radius))
     }

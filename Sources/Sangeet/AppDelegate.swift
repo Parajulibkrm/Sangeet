@@ -1,10 +1,13 @@
 import AppKit
+import Darwin
 import UserNotifications
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     weak var playerService: PlayerService?
     weak var scrobblingCoordinator: ScrobblingCoordinator?
+    weak var syncedLyricsService: SyncedLyricsService?
+    weak var mainWindowModel: MainWindowModel?
     var urlHandler: (@MainActor (URL) -> Void)? {
         didSet { self.deliverPendingURLs() }
     }
@@ -12,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var pendingURLs: [URL] = []
     private weak var mainWindow: NSWindow?
     private var isTerminating = false
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     func applicationWillFinishLaunching(_: Notification) {
         URLCache.shared = URLCache(memoryCapacity: 2 * 1024 * 1024, diskCapacity: 20 * 1024 * 1024)
@@ -21,6 +25,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         if !UITestConfig.isRunningUnitTests {
             UNUserNotificationCenter.current().delegate = self
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { self?.trimMemoryForPressure() }
+            }
+            source.resume()
+            self.memoryPressureSource = source
         }
         if UITestConfig.isUITestMode {
             NSApplication.shared.activate(ignoringOtherApps: true)
@@ -39,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        self.memoryPressureSource?.cancel()
+        self.memoryPressureSource = nil
         self.playerService?.session.save()
     }
 
@@ -83,11 +95,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !UITestConfig.isUITestMode, !self.isTerminating else { return true }
+        self.mainWindowModel?.isMainWindowHidden = true
         sender.orderOut(nil)
+        self.trimMemoryForPressure()
+        return false
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if notification.object as? NSWindow === self.mainWindow {
+            self.mainWindowModel?.isMainWindowHidden = false
+        }
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) {
+        if notification.object as? NSWindow === self.mainWindow {
+            self.mainWindowModel?.isMainWindowHidden = false
+        }
+    }
+
+    @MainActor private func trimMemoryForPressure() {
         ImageCache.shared.trimMemoryCache()
+        ColorExtractor.clearCache()
+        HomeItemCardArt.trimMemoryCache()
+        Romanizer.clearCache()
         APICache.shared.trimForBackground()
         URLCache.shared.removeAllCachedResponses()
-        return false
+        NowPlayingManager.shared.trimUnusedArtwork()
+        let currentVideoId = self.playerService?.currentTrack?.videoId
+        self.syncedLyricsService?.trimCache(keeping: currentVideoId)
+        FloatingLyricsWindowController.shared.syncedLyricsService.trimCache(keeping: currentVideoId)
+        Task { await JSCChallengeSolver.shared.releaseContextNow() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     func registerMainWindow(_ window: NSWindow) {
@@ -95,12 +135,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self
         MainWindowLayout.configureKnownPrimaryWindow(window)
         self.mainWindow = window
+        self.mainWindowModel?.isMainWindowHidden = false
     }
 
     @discardableResult
     func revealMainWindow(activating: Bool) -> Bool {
         guard let window = self.primaryWindow else { return false }
         MainWindowLayout.configure(window)
+        self.mainWindowModel?.isMainWindowHidden = false
         if activating || !window.isVisible {
             window.makeKeyAndOrderFront(nil)
         }
@@ -111,7 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func hideMainWindow() {
+        self.mainWindowModel?.isMainWindowHidden = true
         self.primaryWindow?.orderOut(nil)
+        self.trimMemoryForPressure()
     }
 
     func applicationDockMenu(_: NSApplication) -> NSMenu? {
@@ -170,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Task {
             guard await NativeCookieStore.shared.getSAPISID() != nil else { return }
             _ = await NativeCookieStore.shared.rotateCookiesIfNeeded(
-                using: URLSession(configuration: APISessionConfiguration.make())
+                using: APISessionConfiguration.sharedSession
             )
         }
     }

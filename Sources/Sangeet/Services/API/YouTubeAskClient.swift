@@ -10,7 +10,14 @@ final class YouTubeAskClient {
 
     private let api: YouTubeAPISession
     private let isEnabled: Bool
-    private let transport: URLSession
+    private lazy var transport: URLSession = {
+        let configuration = self.api.session.configuration
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration, delegate: YouTubeAskRedirectGuard(), delegateQueue: nil)
+    }()
     private let now: () -> Int64
     private let logger = DiagnosticsLogger.api
     private var session = UUID()
@@ -22,12 +29,13 @@ final class YouTubeAskClient {
         self.api = api
         self.isEnabled = isEnabled
         self.now = now
-        let configuration = api.session.configuration
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        self.transport = URLSession(configuration: configuration, delegate: YouTubeAskRedirectGuard(), delegateQueue: nil)
+    }
+
+    private func insertConsumed(_ step: Step) -> Bool {
+        if self.consumed.count >= 1024 {
+            self.consumed.removeAll(keepingCapacity: true)
+        }
+        return self.consumed.insert(step).inserted
     }
 
     func reset() {
@@ -65,7 +73,7 @@ final class YouTubeAskClient {
         guard conversation.revision == 0, let binding = conversation.binding else { throw CancellationError() }
         guard bootstrap.requiresPanelMaterialization, let command = bootstrap.panelCommand else { return conversation }
         let request = try self.request(YouTubeAskRequestBuilder.makePanelBootstrapBody(command: command), auth: auth)
-        guard self.consumed.insert(.bootstrap(conversation.id)).inserted else { throw CancellationError() }
+        guard self.insertConsumed(.bootstrap(conversation.id)) else { throw CancellationError() }
         let parsed = try await self.send(request, binding: binding)
         guard !parsed.suggestions.isEmpty || !conversation.suggestions.isEmpty
             || parsed.freeTextCommand != nil || conversation.hasFreeTextCommand,
@@ -101,7 +109,7 @@ final class YouTubeAskClient {
 
     private func advance(_ conversation: YouTubeAskConversation, with request: URLRequest) async throws -> YouTubeAskConversation {
         guard let binding = conversation.binding,
-              self.consumed.insert(.revision(conversation.id, conversation.revision)).inserted
+              self.insertConsumed(.revision(conversation.id, conversation.revision))
         else { throw CancellationError() }
         let parsed = try await self.send(request, binding: binding)
         guard !parsed.messages.isEmpty, let next = conversation.continued(with: parsed) else {

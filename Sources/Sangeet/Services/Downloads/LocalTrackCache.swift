@@ -31,6 +31,14 @@ struct CachedTrackInfo: Sendable, Equatable {
 actor LocalTrackCache {
     static let shared = LocalTrackCache()
 
+    private static let downloadSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 600
+        return URLSession(configuration: configuration)
+    }()
+
     private struct Entry: Codable, Sendable {
         var fileName: String
         var fileSizeBytes: Int64
@@ -68,7 +76,6 @@ actor LocalTrackCache {
         }
         entry.lastAccessedAt = Date()
         self.index[videoId] = entry
-        try? self.saveIndex()
         return CachedTrackInfo(
             fileURL: url,
             bitrateKbps: entry.bitrateKbps,
@@ -205,11 +212,14 @@ actor LocalTrackCache {
 
     private func evictUntilWithinCap(protecting protectedId: String?) {
         guard self.maxDiskBytes > 0 else { return }
-        while self.totalBytes > self.maxDiskBytes {
-            let oldestFirst = self.index.sorted { $0.value.lastAccessedAt < $1.value.lastAccessedAt }
-            guard let victim = oldestFirst.first(where: { $0.key != protectedId }) else { break }
+        var remainingBytes = self.totalBytes
+        guard remainingBytes > self.maxDiskBytes else { return }
+        let oldestFirst = self.index.sorted { $0.value.lastAccessedAt < $1.value.lastAccessedAt }
+        for victim in oldestFirst where remainingBytes > self.maxDiskBytes {
+            guard victim.key != protectedId else { continue }
             self.index[victim.key] = nil
             try? FileManager.default.removeItem(at: self.directory.appending(path: victim.value.fileName))
+            remainingBytes -= victim.value.fileSizeBytes
         }
     }
 
@@ -245,9 +255,9 @@ actor LocalTrackCache {
         return Int64(values?.fileSize ?? 0)
     }
 
-    /// Streams `stream.audioURL` into a temp file in 64 KiB chunks on a
-    /// dedicated session (`urlCache = nil`), verifying HTTP 200 and a
-    /// non-trivial payload before the caller stores it atomically.
+    /// Downloads `stream.audioURL` straight to disk on the shared session
+    /// (`urlCache = nil`), verifying HTTP 200 and a non-trivial payload
+    /// before the caller stores it atomically.
     nonisolated private static func downloadToTemp(stream: ResolvedStream, tempURL: URL) async throws {
         var request = URLRequest(url: stream.audioURL)
         for (field, value) in stream.headers {
@@ -256,41 +266,34 @@ actor LocalTrackCache {
         if request.value(forHTTPHeaderField: "User-Agent") == nil, !stream.userAgent.isEmpty {
             request.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")
         }
-        let configuration = URLSessionConfiguration.default
-        configuration.urlCache = nil
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 600
-        let session = URLSession(configuration: configuration)
-        let (bytes, response) = try await session.bytes(for: request)
+        let (downloadedTempURL, response) = try await Self.downloadSession.download(for: request)
+        guard !Task.isCancelled else {
+            try? FileManager.default.removeItem(at: downloadedTempURL)
+            throw CancellationError()
+        }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            try? FileManager.default.removeItem(at: downloadedTempURL)
             throw CocoaError(.fileReadCorruptFile)
         }
-        guard !Task.isCancelled else { throw CancellationError() }
+        guard Self.fileSize(at: downloadedTempURL) > 4096 else {
+            try? FileManager.default.removeItem(at: downloadedTempURL)
+            throw CocoaError(.fileReadCorruptFile)
+        }
         try? FileManager.default.removeItem(at: tempURL)
-        guard FileManager.default.createFile(atPath: tempURL.path, contents: nil) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        let handle = try FileHandle(forWritingTo: tempURL)
-        defer { try? handle.close() }
-        var buffer = Data()
-        buffer.reserveCapacity(64 * 1024)
-        var received: Int64 = 0
-        for try await byte in bytes {
-            if Task.isCancelled { throw CancellationError() }
-            buffer.append(byte)
-            received += 1
-            if buffer.count >= 64 * 1024 {
-                try handle.write(contentsOf: buffer)
-                buffer.removeAll(keepingCapacity: true)
+        do {
+            try FileManager.default.moveItem(at: downloadedTempURL, to: tempURL)
+        } catch {
+            if Task.isCancelled {
+                try? FileManager.default.removeItem(at: downloadedTempURL)
+                throw CancellationError()
             }
-        }
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-        }
-        try handle.close()
-        guard received > 4096 else {
-            try? FileManager.default.removeItem(at: tempURL)
-            throw CocoaError(.fileReadCorruptFile)
+            do {
+                try FileManager.default.copyItem(at: downloadedTempURL, to: tempURL)
+                try? FileManager.default.removeItem(at: downloadedTempURL)
+            } catch {
+                try? FileManager.default.removeItem(at: downloadedTempURL)
+                throw error
+            }
         }
     }
 }

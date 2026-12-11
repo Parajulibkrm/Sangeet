@@ -27,8 +27,14 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
             }
         }
         .animation(self.accessibilityReduceMotion ? nil : .easeIn(duration: 0.25), value: image)
+        .onDisappear { self.loaded = nil }
         .task(id: request) {
             guard let url = request.url else { return }
+            if self.loaded?.request == request { return }
+            if let cached = ImageCache.shared.cachedImage(for: url, targetSize: request.targetSize) {
+                self.loaded = (request, cached)
+                return
+            }
             let image = await ImageCache.shared.image(for: url, targetSize: request.targetSize)
             guard !Task.isCancelled else { return }
             self.loaded = image.map { (request, $0) }
