@@ -23,6 +23,19 @@ subprocesses doing the playback work.
 
 > Not affiliated with YouTube or Google. YouTube and YouTube Music are trademarks of Google LLC.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.png" width="800" alt="Sangeet YouTube Music home with the now-playing bar" />
+</p>
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/youtube.png" alt="Native YouTube video player with comments and related videos" /><br/><sub>YouTube video player</sub></td>
+    <td align="center"><img src="docs/screenshots/command-palette.png" alt="⌘K Quick Command Palette" /><br/><sub><code>⌘K</code> command palette</sub></td>
+  </tr>
+</table>
+
 ---
 
 ## Why Sangeet?
