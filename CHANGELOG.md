@@ -9,6 +9,22 @@ Versions are stamped from `version.env` (`MARKETING_VERSION` / `BUILD_NUMBER`) a
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-11
+
+### Fixed
+
+- **Random sign-outs after ~20 minutes** — the background session refresh sent
+  `.google.com` cookies alongside the `.youtube.com` ones to `accounts.youtube.com`,
+  which Google rejected with HTTP 401, and the app treated that as a revoked session.
+  The refresh now sends only host-scoped cookies, and a failed refresh no longer signs
+  you out (real revocations are still caught by API 401s). Refreshed cookies are saved
+  to the Keychain again, so restarts no longer restore a stale session.
+
+### Changed
+
+- Lower memory footprint: hidden main window releases its view tree and caches,
+  memory-pressure trimming, leaner audio DSP and API response caching.
+
 ## [0.5.0] - 2026-12-10
 
 System-audio recognition, floating lyrics, Discord customization, a first-class

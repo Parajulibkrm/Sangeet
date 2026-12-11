@@ -104,6 +104,21 @@ struct NativeCookieStoreTests {
         #expect(material.cookieHeader?.contains("SAPISID=round-trip-sapisid") == true)
     }
 
+    // MARK: - Rotation
+
+    @Test
+    func rotationSendsOnlyCookiesScopedToTheRotationHost() {
+        let youtubeSID = makeCookie(name: "SID", value: "yt-sid")
+        let googleSID = makeCookie(name: "SID", value: "google-sid", domain: ".google.com")
+        let googleSAPISID = makeCookie(name: "SAPISID", value: "google-sapisid", domain: ".google.com")
+        let expired = makeCookie(name: "HSID", value: "old", expires: Date().addingTimeInterval(-60))
+        let url = URL(string: "https://accounts.youtube.com/RotateCookies")!
+
+        let sent = NativeCookieStore.rotationCookies(from: [youtubeSID, googleSID, googleSAPISID, expired], for: url)
+
+        #expect(sent.map(\.value) == ["yt-sid"])
+    }
+
     // MARK: - Login flow
 
     @Test

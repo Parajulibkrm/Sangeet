@@ -325,11 +325,11 @@ final class NativeCookieStore: WebKitManagerProtocol {
     private func performRotation(using session: URLSession) async -> Bool {
         self.lastRotationAttempt = Date()
         let now = Date()
-        let valid = self.cookies.filter { AuthCookies.isLoginDomainCookie($0) && !AuthCookies.isExpired($0, now: now) }
+        guard let url = URL(string: "https://accounts.youtube.com/RotateCookies") else { return true }
+        let valid = Self.rotationCookies(from: self.cookies, for: url, now: now)
         guard let cookieHeader = HTTPCookie.requestHeaderFields(with: valid)["Cookie"], !cookieHeader.isEmpty else {
             return false
         }
-        guard let url = URL(string: "https://accounts.youtube.com/RotateCookies") else { return true }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false
@@ -342,10 +342,6 @@ final class NativeCookieStore: WebKitManagerProtocol {
         do {
             let (_, response) = try await session.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else { return true }
-            if httpResponse.statusCode == 401 {
-                self.logger.warning("Cookie rotation was rejected; the session was revoked")
-                return false
-            }
             guard (200 ..< 300).contains(httpResponse.statusCode) else {
                 self.logger.notice("Cookie rotation returned HTTP \(httpResponse.statusCode); keeping the current session")
                 return true
@@ -359,6 +355,14 @@ final class NativeCookieStore: WebKitManagerProtocol {
             self.logger.notice("Cookie rotation failed; keeping the current session")
             return true
         }
+    }
+
+    /// Only the cookies a browser would attach to `url`: `.google.com` copies of
+    /// SID/SAPISID must not ride along to `accounts.youtube.com`.
+    nonisolated static func rotationCookies(from cookies: [HTTPCookie], for url: URL, now: Date = Date()) -> [HTTPCookie] {
+        guard let host = url.host else { return [] }
+        let valid = cookies.filter { AuthCookies.isLoginDomainCookie($0) && !AuthCookies.isExpired($0, now: now) }
+        return AuthCookies.cookies(valid, matching: host)
     }
 
     nonisolated static func merging(_ incoming: [HTTPCookie], into target: inout [HTTPCookie], now: Date = Date()) -> Bool {
