@@ -13,7 +13,7 @@
 [![RAM ~80 MB](https://img.shields.io/static/v1?label=RAM&message=~80%20MB&style=flat-square&color=success)](#memory-benchmark)
 [![License MIT](https://img.shields.io/static/v1?label=License&message=MIT&style=flat-square&color=lightgrey)](LICENSE)
 [![Website sangeet.bikram.io](https://img.shields.io/static/v1?label=website&message=sangeet.bikram.io&style=flat-square&color=0a84ff)](https://sangeet.bikram.io)
-[![Version 0.5.1](https://img.shields.io/static/v1?label=version&message=0.5.1&style=flat-square&color=blue)](CHANGELOG.md)
+[![Version 0.5.2](https://img.shields.io/static/v1?label=version&message=0.5.2&style=flat-square&color=blue)](CHANGELOG.md)
 
 </div>
 
@@ -235,7 +235,7 @@ git-ignored (`Signing/*.provisionprofile`) — never commit yours.
 
 ### Versioning
 
-`version.env` is the single source of truth (`MARKETING_VERSION=0.5.1`, `BUILD_NUMBER=11`);
+`version.env` is the single source of truth (`MARKETING_VERSION=0.5.2`, `BUILD_NUMBER=12`);
 `Scripts/build-app.sh` stamps both into the bundle's `Info.plist` at build time.
 
 ---

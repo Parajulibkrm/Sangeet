@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 private enum PaletteAction {
@@ -56,6 +57,14 @@ struct QuickCommandPaletteView: View {
     @State private var loadedPlaylists: [Playlist]?
     @State private var isLoadingPlaylists = false
     @State private var feedbackMessage: String?
+    @State private var feedbackIsError = false
+    /// Screen-space pointer location captured at the last keyboard interaction.
+    /// While the pointer hasn't physically moved from here, hover events (which
+    /// also fire when rows scroll or re-render under a resting cursor) must not
+    /// steal the keyboard selection.
+    @State private var keyboardPointerAnchor: CGPoint?
+    /// Bumped only for keyboard-driven selection changes so hover never auto-scrolls the list.
+    @State private var keyboardScrollRequest = 0
     @FocusState private var isSearchFocused: Bool
 
     private var player: PlayerService {
@@ -96,9 +105,26 @@ struct QuickCommandPaletteView: View {
             .padding(24)
         }
         .onExitCommand { self.onDismiss() }
-        .task { self.isSearchFocused = true }
+        .onAppear {
+            self.anchorPointerForKeyboard()
+            self.isSearchFocused = true
+        }
+        .task {
+            // The first focus request can land before the field is in the responder chain.
+            await Task.yield()
+            self.isSearchFocused = true
+        }
+        .onChange(of: self.isSearchFocused) { _, focused in
+            // Keep typing and arrow keys inside the palette; clicks on rows or
+            // the panel background must not hand focus to the window behind it.
+            if !focused {
+                Task { @MainActor in self.isSearchFocused = true }
+            }
+        }
         .onChange(of: self.query) { _, _ in
+            self.anchorPointerForKeyboard()
             self.selectedIndex = 0
+            self.keyboardScrollRequest &+= 1
         }
     }
 
@@ -117,6 +143,11 @@ struct QuickCommandPaletteView: View {
                 .onSubmit { self.executeSelected() }
                 .onKeyPress(.downArrow) { self.moveSelection(by: 1) }
                 .onKeyPress(.upArrow) { self.moveSelection(by: -1) }
+                .onKeyPress(.tab) { self.moveSelection(by: 1) }
+                .onKeyPress(keys: [.init("n"), .init("p")]) { press in
+                    guard press.modifiers == .control else { return .ignored }
+                    return self.moveSelection(by: press.key == .init("n") ? 1 : -1)
+                }
                 .onKeyPress(.escape) {
                     self.onDismiss()
                     return .handled
@@ -139,8 +170,8 @@ struct QuickCommandPaletteView: View {
 
     private func feedbackRow(_ message: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+            Image(systemName: self.feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(self.feedbackIsError ? .orange : .green)
             Text(message)
                 .font(.system(size: 13))
                 .lineLimit(1)
@@ -167,6 +198,7 @@ struct QuickCommandPaletteView: View {
                     } else {
                         ForEach(self.sections(in: commands), id: \.self) { section in
                             Text(section)
+                                .id(self.sectionHeaderID(section))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                                 .padding(.horizontal, 12)
@@ -198,10 +230,14 @@ struct QuickCommandPaletteView: View {
                 }
                 .padding(8)
             }
-            .onChange(of: self.selectedIndex) { _, newValue in
-                guard commands.indices.contains(newValue) else { return }
-                withAnimation(.easeOut(duration: 0.12)) {
-                    proxy.scrollTo(commands[newValue].id, anchor: .center)
+            .onChange(of: self.keyboardScrollRequest) { _, _ in
+                let index = self.selectedIndex
+                guard commands.indices.contains(index) else { return }
+                // `nil` anchor scrolls the minimum needed to reveal the row.
+                if index == 0 {
+                    proxy.scrollTo(self.sectionHeaderID(commands[0].section), anchor: .top)
+                } else {
+                    proxy.scrollTo(commands[index].id, anchor: nil)
                 }
             }
         }
@@ -249,10 +285,30 @@ struct QuickCommandPaletteView: View {
         }
         .buttonStyle(.plain)
         .id(command.id)
-        .onHover { hovering in
-            guard hovering, let index = commands.firstIndex(where: { $0.id == command.id }) else { return }
+        .onContinuousHover { phase in
+            guard case .active = phase, self.pointerMovedSinceKeyboard(),
+                  let index = commands.firstIndex(where: { $0.id == command.id }),
+                  index != self.selectedIndex
+            else { return }
             self.selectedIndex = index
         }
+    }
+
+    private func sectionHeaderID(_ section: String) -> String {
+        "section.\(section)"
+    }
+
+    private func anchorPointerForKeyboard() {
+        self.keyboardPointerAnchor = NSEvent.mouseLocation
+    }
+
+    /// True once the user has physically moved the pointer since the last keyboard interaction.
+    private func pointerMovedSinceKeyboard() -> Bool {
+        guard let anchor = self.keyboardPointerAnchor else { return true }
+        let location = NSEvent.mouseLocation
+        guard hypot(location.x - anchor.x, location.y - anchor.y) > 2 else { return false }
+        self.keyboardPointerAnchor = nil
+        return true
     }
 
     private func sections(in commands: [PaletteCommand]) -> [String] {
@@ -521,7 +577,11 @@ struct QuickCommandPaletteView: View {
             ))
         }
 
-        return commands
+        // Group by section in first-appearance order so the flat index used for
+        // keyboard navigation matches the on-screen order.
+        return self.sections(in: commands).flatMap { section in
+            commands.filter { $0.section == section }
+        }
     }
 
     private func matches(_ query: String, in command: PaletteCommand) -> Bool {
@@ -546,8 +606,10 @@ struct QuickCommandPaletteView: View {
     private func moveSelection(by step: Int) -> KeyPress.Result {
         let commands = self.filteredCommands
         guard !commands.isEmpty else { return .ignored }
+        self.anchorPointerForKeyboard()
         let current = commands.indices.contains(self.selectedIndex) ? self.selectedIndex : 0
         self.selectedIndex = (current + step + commands.count) % commands.count
+        self.keyboardScrollRequest &+= 1
         return .handled
     }
 
@@ -560,7 +622,9 @@ struct QuickCommandPaletteView: View {
     private func execute(_ command: PaletteCommand) {
         let keepsPresented = command.keepsPresented
         self.perform(command.action)
-        if !keepsPresented {
+        if keepsPresented {
+            self.isSearchFocused = true
+        } else {
             self.onDismiss()
         }
     }
@@ -649,6 +713,7 @@ struct QuickCommandPaletteView: View {
             do {
                 self.loadedPlaylists = try await client.getLibraryContent().playlists
             } catch {
+                self.feedbackIsError = true
                 self.feedbackMessage = "Could not load playlists."
             }
         }
@@ -661,11 +726,13 @@ struct QuickCommandPaletteView: View {
         Task { @MainActor in
             do {
                 try await client.addSongToPlaylist(videoId: videoId, playlistId: playlist.id)
+                self.feedbackIsError = false
                 self.feedbackMessage = "Added to \(playlist.title)!"
                 try? await Task.sleep(for: .milliseconds(1100))
                 guard !Task.isCancelled else { return }
                 onDismiss()
             } catch {
+                self.feedbackIsError = true
                 self.feedbackMessage = "Could not add to \(playlist.title)."
             }
         }

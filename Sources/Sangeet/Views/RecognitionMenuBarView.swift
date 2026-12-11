@@ -1,6 +1,8 @@
 import AppKit
 import SwiftUI
 
+/// Menu bar "Listen" panel, laid out like a Control Center module stack:
+/// glass tiles, system controls, neutral symbols.
 struct RecognitionMenuBarView: View {
     let services: AppServices
     let showMainWindow: () -> Void
@@ -18,56 +20,80 @@ struct RecognitionMenuBarView: View {
     private var service = SongRecognitionService.shared
     private var history = SongRecognitionHistory.shared
 
+    private static let tileShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
     var body: some View {
-        VStack(spacing: 0) {
-            self.topBar
+        VStack(spacing: 10) {
+            self.header
             if let track = self.services.player.currentTrack {
-                self.nowPlayingStrip(track: track)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                self.nowPlayingTile(track: track)
             }
-            self.sourceSwitcher
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
-            self.heroSection
-                .padding(.horizontal, 12)
-            Divider()
-                .padding(.top, 10)
-            self.historySection
+            self.identifyTile
+            if let playlistSaveConfirmation {
+                self.confirmationBanner(playlistSaveConfirmation)
+            }
+            if !self.history.entries.isEmpty {
+                self.collectedTile
+            }
         }
-        .frame(width: 340, height: self.services.player.currentTrack != nil ? 520 : 480)
+        .padding(12)
+        .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    // MARK: - Now playing mini-player
+    // MARK: - Header
 
-    private func nowPlayingStrip(track: Song) -> some View {
+    private var header: some View {
+        HStack {
+            Text("Listen")
+                .font(.headline)
+            Spacer()
+            Menu {
+                Toggle("Auto-play Identified Song", isOn: self.$settings.recognitionAutoPlay)
+                Divider()
+                Button("Open Sangeet") {
+                    self.showMainWindow()
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("More")
+        }
+        .padding(.horizontal, 4)
+    }
+
+    // MARK: - Now playing
+
+    private func nowPlayingTile(track: Song) -> some View {
         let player = self.services.player
         let isLiked = player.currentTrackLikeStatus == .like
         return HStack(spacing: 10) {
-            SongThumbnailView(song: track, size: 36, cornerRadius: 6)
+            SongThumbnailView(song: track, size: 38, cornerRadius: 7)
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
-                    .font(.caption.weight(.semibold))
+                    .font(.callout.weight(.medium))
                     .lineLimit(1)
                 Text(track.artistsDisplay)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
+            HStack(spacing: 12) {
                 Button {
                     player.likeCurrentTrack()
                 } label: {
                     Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .foregroundStyle(isLiked ? PackageResourceLookup.brandAccent : Color.secondary)
                 }
                 .help("Like")
                 .accessibilityLabel("Like")
                 if self.services.auth.hasPersonalAccount {
                     Menu {
                         if self.userPlaylists.isEmpty {
-                            Text("Loading playlists…")
+                            Text("Loading Playlists…")
                         } else {
                             ForEach(self.userPlaylists) { playlist in
                                 Button(playlist.title) {
@@ -77,18 +103,18 @@ struct RecognitionMenuBarView: View {
                         }
                     } label: {
                         Image(systemName: "text.badge.plus")
-                            .foregroundStyle(Color.secondary)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("Add current track to playlist")
+                    .help("Add to Playlist")
                     .onAppear { self.loadPlaylistsIfNeeded() }
                 }
                 Button {
                     Task { await player.playPause() }
                 } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .frame(width: 14)
                 }
                 .help(player.isPlaying ? "Pause" : "Play")
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
@@ -100,275 +126,178 @@ struct RecognitionMenuBarView: View {
                 .help("Next")
                 .accessibilityLabel("Next")
             }
-            .buttonStyle(.borderless)
-            .font(.system(size: 12, weight: .medium))
+            .buttonStyle(.plain)
+            .font(.system(size: 13))
+            .foregroundStyle(.primary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(.quaternary.opacity(0.28), in: .rect(cornerRadius: 10))
+        .padding(10)
+        .compatGlass(in: Self.tileShape)
     }
 
-    // MARK: - Header
+    // MARK: - Identify
 
-    private var topBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "waveform")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(PackageResourceLookup.brandAccent)
-                .frame(width: 26, height: 26)
-                .background(PackageResourceLookup.brandAccent.opacity(0.14), in: .rect(cornerRadius: 7))
-            Text("Listen")
-                .font(.headline)
-            Spacer()
-            Button {
-                self.settings.recognitionAutoPlay.toggle()
-            } label: {
-                Image(systemName: self.settings.recognitionAutoPlay ? "play.circle.fill" : "play.circle")
-                    .font(.system(size: 17))
-                    .foregroundStyle(self.settings.recognitionAutoPlay ? PackageResourceLookup.brandAccent : Color.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help("Auto-play identified song")
-            .accessibilityLabel("Auto-play identified song")
-            Button("Open") {
-                self.showMainWindow()
-            }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-    }
-
-    private var sourceSwitcher: some View {
-        Picker("Audio Source", selection: self.$settings.recognitionAudioSource) {
-            ForEach(SongRecognitionService.CaptureSource.allCases) { source in
-                Label(source.displayName, systemImage: source.symbolName)
-                    .tag(source)
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .controlSize(.small)
-        .disabled(self.service.isActive)
-    }
-
-    // MARK: - Hero stage
-
-    private var heroSection: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color.primary.opacity(0.04))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16)
-                        .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+    private var identifyTile: some View {
+        VStack(spacing: 12) {
+            Picker("Audio Source", selection: self.$settings.recognitionAudioSource) {
+                ForEach(SongRecognitionService.CaptureSource.allCases) { source in
+                    Text(source.displayName).tag(source)
                 }
-            self.heroContent
-                .padding(14)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .disabled(self.service.isActive)
+
+            self.identifyContent
+                .frame(maxWidth: .infinity, minHeight: 132)
         }
-        .frame(maxWidth: .infinity, minHeight: 168, maxHeight: 168)
+        .padding(12)
+        .compatGlass(in: Self.tileShape)
     }
 
     @ViewBuilder
-    private var heroContent: some View {
+    private var identifyContent: some View {
         switch self.service.state {
         case .idle:
-            VStack(spacing: 8) {
-                RecognitionSonarView(
-                    isListening: false,
-                    isBusy: false,
-                    progress: 0,
-                    inputLevel: 0,
-                    levelHistory: [],
-                    sourceSymbol: self.settings.recognitionAudioSource.symbolName,
-                    size: 60,
-                    onTap: { self.startListening() },
-                )
-                .frame(height: 80)
-                Text("Tap to Identify Song")
-                    .font(.subheadline.weight(.medium))
-                Text(self.settings.recognitionAudioSource == .systemAudio
-                    ? "Captures audio playing on your Mac"
-                    : "Listens via your microphone")
-                    .font(.caption)
+            VStack(spacing: 10) {
+                Button {
+                    self.startListening()
+                } label: {
+                    Image(systemName: self.settings.recognitionAudioSource.symbolName)
+                        .font(.system(size: 24, weight: .medium))
+                        .frame(width: 64, height: 64)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .compatGlass(interactive: true, in: Circle())
+                .accessibilityLabel("Identify Song")
+                Text("Identify Song")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         case .requestingPermission:
-            self.busyHero(status: "Requesting permission…")
+            self.activeStatus("Requesting Permission…", isListening: false, progress: 0)
         case let .listening(elapsed):
-            VStack(spacing: 6) {
-                RecognitionSonarView(
-                    isListening: true,
-                    isBusy: false,
-                    progress: min(max(elapsed / 12.0, 0.0), 1.0),
-                    inputLevel: self.service.inputLevel,
-                    levelHistory: self.service.levelHistory,
-                    sourceSymbol: self.service.activeSource.symbolName,
-                    size: 60,
-                    onTap: { self.service.stop() },
-                )
-                .frame(height: 80)
-                Text("Listening via \(self.service.activeSource.longDisplayName)…")
-                    .font(.subheadline.weight(.medium))
+            self.activeStatus(
+                "Listening…",
+                isListening: true,
+                progress: min(max(elapsed / 12.0, 0.0), 1.0)
+            )
+        case .identifying:
+            self.activeStatus("Identifying…", isListening: false, progress: 0)
+        case let .searchingYouTube(title, _):
+            self.activeStatus("Finding \(title)…", isListening: false, progress: 0)
+        case let .matched(title, artist, song):
+            self.matchedContent(title: title, artist: artist, song: song)
+        case .noMatch:
+            self.messageContent(symbol: "questionmark.circle", symbolColor: .secondary, message: "No Match Found")
+        case let .error(message):
+            self.messageContent(symbol: "exclamationmark.triangle", symbolColor: .orange, message: message)
+        }
+    }
+
+    private func activeStatus(_ status: String, isListening: Bool, progress: Double) -> some View {
+        VStack(spacing: 8) {
+            RecognitionSonarView(
+                isListening: isListening,
+                isBusy: !isListening,
+                progress: progress,
+                inputLevel: self.service.inputLevel,
+                levelHistory: self.service.levelHistory,
+                sourceSymbol: self.service.activeSource.symbolName,
+                size: 56,
+                onTap: { self.service.stop() },
+            )
+            .frame(height: 76)
+            HStack(spacing: 8) {
+                Text(status)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Button("Stop") {
                     self.service.stop()
                 }
                 .controlSize(.small)
             }
-        case .identifying:
-            self.busyHero(status: "Identifying song…")
-        case let .searchingYouTube(title, _):
-            self.busyHero(status: "Finding \(title)…")
-        case let .matched(title, artist, song):
-            self.matchedCard(title: title, artist: artist, song: song)
-        case .noMatch:
-            VStack(spacing: 8) {
-                Image(systemName: "waveform.badge.magnifyingglass")
-                    .font(.system(size: 30))
-                    .foregroundStyle(.secondary)
-                Text("No match found")
-                    .font(.subheadline.weight(.medium))
-                Text(self.service.activeSource == .systemAudio
-                    ? "Make sure audio is playing"
-                    : "Make sure music is playing nearby")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button("Try Again") {
-                    self.startListening()
-                }
-                .controlSize(.small)
-                .buttonStyle(.borderedProminent)
-                .tint(PackageResourceLookup.brandAccent)
-            }
-        case let .error(message):
-            VStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(.orange)
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                HStack(spacing: 8) {
-                    if self.service.isPermissionError {
-                        Button("Open Privacy Settings") {
-                            self.openPrivacySettings()
-                        }
-                        .controlSize(.small)
-                    }
-                    Button("Try Again") {
-                        self.startListening()
-                    }
-                    .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
-                    .tint(PackageResourceLookup.brandAccent)
-                }
-            }
         }
     }
 
-    private func busyHero(status: String) -> some View {
-        VStack(spacing: 8) {
-            RecognitionSonarView(
-                isListening: false,
-                isBusy: true,
-                progress: 0,
-                inputLevel: self.service.inputLevel,
-                levelHistory: self.service.levelHistory,
-                sourceSymbol: self.service.activeSource.symbolName,
-                size: 60,
-                onTap: { self.service.stop() },
-            )
-            .frame(height: 80)
-            Text(status)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-            Button("Stop") {
-                self.service.stop()
+    private func messageContent(symbol: String, symbolColor: Color, message: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 26))
+                .foregroundStyle(symbolColor)
+            Text(message)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+            HStack(spacing: 8) {
+                if self.service.isPermissionError {
+                    Button("Open Privacy Settings") {
+                        self.openPrivacySettings()
+                    }
+                }
+                Button("Try Again") {
+                    self.startListening()
+                }
+                .compatGlassProminentButton()
             }
             .controlSize(.small)
         }
     }
 
-    private func matchedCard(title: String, artist: String, song: Song?) -> some View {
-        ZStack {
-            if let url = song?.thumbnailURL {
-                CachedAsyncImage(url: url, targetSize: CGSize(width: 320, height: 180)) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Rectangle().fill(.quaternary)
+    private func matchedContent(title: String, artist: String, song: Song?) -> some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                self.matchedArtwork(song: song)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.headline)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(artist)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .blur(radius: 28)
-                .opacity(0.35)
-                .clipped()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 12) {
-                    self.matchedArtwork(song: song)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title)
-                            .font(.headline)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(artist)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        if let engine = self.service.lastMatchEngine {
-                            Text(engine.rawValue)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(PackageResourceLookup.brandAccent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(PackageResourceLookup.brandAccent.opacity(0.14), in: Capsule())
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Button {
+                    self.playSong(song: song, fallbackQuery: "\(title) \(artist)")
+                } label: {
+                    Label("Play", systemImage: "play.fill")
+                        .frame(maxWidth: .infinity)
                 }
-                HStack(spacing: 6) {
-                    Button {
-                        self.playSong(song: song, fallbackQuery: "\(title) \(artist)")
-                    } label: {
-                        Label("Play", systemImage: "play.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(PackageResourceLookup.brandAccent)
-                    .controlSize(.small)
-                    .keyboardShortcut(.defaultAction)
-                    Button {
-                        SongRecognitionHistory.shared.record(title: title, artist: artist, song: song)
-                        self.savedCurrentMatch = true
-                    } label: {
-                        Label(self.savedCurrentMatch ? "Saved" : "Save", systemImage: self.savedCurrentMatch ? "bookmark.fill" : "bookmark")
-                    }
-                    .controlSize(.small)
-                    .disabled(self.savedCurrentMatch)
-                    .help("Save to Collected Songs")
+                .compatGlassProminentButton()
+                .keyboardShortcut(.defaultAction)
+
+                Button {
+                    SongRecognitionHistory.shared.record(title: title, artist: artist, song: song)
+                    self.savedCurrentMatch = true
+                } label: {
+                    Label(self.savedCurrentMatch ? "Saved" : "Save", systemImage: self.savedCurrentMatch ? "checkmark" : "plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(self.savedCurrentMatch)
+
+                Menu {
                     if let song {
-                        Button {
+                        Button("Play Next") {
                             self.services.player.queueEditor.insertNextInQueue([song])
-                        } label: {
-                            Image(systemName: "text.badge.plus")
                         }
-                        .controlSize(.small)
-                        .help("Play Next")
                     }
-                    Spacer()
-                    Button {
+                    Button("Identify Again") {
                         self.savedCurrentMatch = false
                         self.startListening()
-                    } label: {
-                        Image(systemName: "waveform")
                     }
-                    .controlSize(.small)
-                    .help("Identify Again")
+                } label: {
+                    Image(systemName: "ellipsis")
                 }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More")
             }
         }
-        .clipShape(.rect(cornerRadius: 12))
     }
 
     private func matchedArtwork(song: Song?) -> some View {
@@ -376,21 +305,28 @@ struct RecognitionMenuBarView: View {
             if let song {
                 SongThumbnailView(song: song, size: 56, cornerRadius: 8)
             } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [PackageResourceLookup.brandAccent, PackageResourceLookup.brandAccent.opacity(0.72)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing,
-                    )
-                    Image(systemName: "music.note")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 56, height: 56)
-                .clipShape(.rect(cornerRadius: 8))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.quaternary)
+                    .overlay {
+                        Image(systemName: "music.note")
+                            .font(.system(size: 20))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 56, height: 56)
             }
         }
-        .shadow(color: Color.black.opacity(0.18), radius: 6, y: 2)
+    }
+
+    private func confirmationBanner(_ message: String) -> some View {
+        Label(message, systemImage: self.playlistSaveIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            .font(.callout)
+            .lineLimit(1)
+            .symbolRenderingMode(.multicolor)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .compatGlass(in: Self.tileShape)
+            .transition(.opacity)
     }
 
     // MARK: - Collected songs
@@ -418,126 +354,89 @@ struct RecognitionMenuBarView: View {
         return videoIds
     }
 
-    private var historySection: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
+
+    private var collectedTile: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
                 Text("Collected")
                     .font(.subheadline.weight(.semibold))
-                Text("\(self.history.entries.count)")
-                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Color.primary.opacity(0.07), in: Capsule())
+                Text("\(self.history.entries.count)")
+                    .font(.subheadline)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
                 Spacer()
-                if self.services.auth.hasPersonalAccount, !self.collectedVideoIds.isEmpty {
-                    Button {
-                        self.saveCollectedToPlaylist()
-                    } label: {
-                        if self.isSavingPlaylist {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "rectangle.stack.badge.plus")
-                        }
-                    }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                    .foregroundStyle(PackageResourceLookup.brandAccent)
-                    .disabled(self.isSavingPlaylist)
-                    .help("Save collected songs to a YouTube Music playlist")
-                    .accessibilityLabel("Save collected songs to a YouTube Music playlist")
-                }
                 if !self.playableEntries.isEmpty {
                     Button {
                         self.playAllCollected()
                     } label: {
-                        Label("Play All", systemImage: "play.circle.fill")
+                        Image(systemName: "play.fill")
                     }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                    .foregroundStyle(PackageResourceLookup.brandAccent)
+                    .buttonStyle(.plain)
                     .help("Play All")
+                    .accessibilityLabel("Play All")
                 }
-                if !self.history.entries.isEmpty {
-                    Button("Clear", role: .destructive) {
+                Menu {
+                    if self.services.auth.hasPersonalAccount, !self.collectedVideoIds.isEmpty {
+                        Button("Save as Playlist") {
+                            self.saveCollectedToPlaylist()
+                        }
+                        .disabled(self.isSavingPlaylist)
+                        Divider()
+                    }
+                    Button("Clear All", role: .destructive) {
                         self.history.clearAll()
                     }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-
-            if let playlistSaveConfirmation {
-                HStack(spacing: 6) {
-                    Image(systemName: self.playlistSaveIsError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    Text(playlistSaveConfirmation)
-                        .lineLimit(1)
-                }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(self.playlistSaveIsError ? Color.red : PackageResourceLookup.brandAccent)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    (self.playlistSaveIsError ? Color.red : PackageResourceLookup.brandAccent).opacity(0.12),
-                    in: .rect(cornerRadius: 8)
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .transition(.opacity)
-            }
-
-            if self.history.entries.count >= 5 {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                    TextField("Filter collected…", text: self.$searchQuery)
-                        .textFieldStyle(.plain)
-                        .font(.subheadline)
-                    if !self.searchQuery.isEmpty {
-                        Button {
-                            self.searchQuery = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.tertiary)
-                        }
-                        .buttonStyle(.borderless)
+                } label: {
+                    if self.isSavingPlaylist {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "ellipsis")
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 8))
-                .padding(.horizontal, 12)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More")
+            }
+            .font(.system(size: 12))
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
+
+            if self.history.entries.count >= 5 {
+                TextField("Filter", text: self.$searchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
             }
 
             ScrollView {
-                if self.history.entries.isEmpty {
-                    Text("Identified songs will be collected here.")
-                        .font(.caption)
+                if self.filteredEntries.isEmpty {
+                    Text("No Matches")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 20)
-                } else if self.filteredEntries.isEmpty {
-                    Text("No collected songs match “\(self.searchQuery)”.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 20)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
                 } else {
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: 0) {
                         ForEach(self.filteredEntries) { entry in
                             self.entryRow(entry)
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
                 }
             }
+            .scrollIndicators(.never)
+            .frame(height: self.historyListHeight)
         }
-        .frame(maxHeight: .infinity)
+        .padding(6)
+        .compatGlass(in: Self.tileShape)
+    }
+
+    /// Grows with the list up to a cap so the panel fits its content.
+    private var historyListHeight: CGFloat {
+        let rows = max(self.filteredEntries.count, 1)
+        return min(CGFloat(rows) * 46, 230)
     }
 
     private func entryRow(_ entry: SongRecognitionHistory.Entry) -> some View {
@@ -547,9 +446,9 @@ struct RecognitionMenuBarView: View {
         } label: {
             HStack(spacing: 10) {
                 self.entryArtwork(entry, isHovered: isHovered)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(entry.title)
-                        .font(.subheadline.weight(.medium))
+                        .font(.callout)
                         .lineLimit(1)
                     Text(entry.artist)
                         .font(.caption)
@@ -557,14 +456,17 @@ struct RecognitionMenuBarView: View {
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text(entry.recognizedAt, style: .relative)
-                    .font(.caption2)
+                Text(entry.recognizedAt, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                    .font(.caption)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(Color.primary.opacity(isHovered ? 0.06 : 0.0), in: .rect(cornerRadius: 8))
+            .padding(.vertical, 4)
+            .background(
+                Color.primary.opacity(isHovered ? 0.08 : 0),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -594,27 +496,23 @@ struct RecognitionMenuBarView: View {
     private func entryArtwork(_ entry: SongRecognitionHistory.Entry, isHovered: Bool) -> some View {
         ZStack {
             if let url = entry.thumbnailURL {
-                CachedAsyncImage(url: url, targetSize: CGSize(width: 38, height: 38)) { image in
+                CachedAsyncImage(url: url, targetSize: CGSize(width: 36, height: 36)) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     self.thumbnailPlaceholder
                 }
-                .frame(width: 38, height: 38)
-                .clipShape(.rect(cornerRadius: 6))
             } else {
                 self.thumbnailPlaceholder
-                    .frame(width: 38, height: 38)
-                    .clipShape(.rect(cornerRadius: 6))
             }
             if isHovered {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.black.opacity(0.35))
+                Color.black.opacity(0.35)
                 Image(systemName: "play.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
             }
         }
-        .frame(width: 38, height: 38)
+        .frame(width: 36, height: 36)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private var thumbnailPlaceholder: some View {

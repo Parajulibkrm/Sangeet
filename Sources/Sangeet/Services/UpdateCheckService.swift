@@ -58,64 +58,109 @@ final class UpdateCheckService {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.0"
     }
 
+    /// GitHub answers 403/429 when the 60-requests-per-hour anonymous limit for this
+    /// network is used up; say when it resets instead of showing a bare status code.
+    nonisolated static func failureMessage(for response: HTTPURLResponse) -> String {
+        let status = response.statusCode
+        let remaining = response.value(forHTTPHeaderField: "x-ratelimit-remaining")
+        guard status == 429 || (status == 403 && remaining == "0") else {
+            return "Could not check for updates (HTTP \(status))."
+        }
+        guard let reset = response.value(forHTTPHeaderField: "x-ratelimit-reset").flatMap(TimeInterval.init) else {
+            return "GitHub's update-check limit was reached. Try again in an hour."
+        }
+        let time = Date(timeIntervalSince1970: reset).formatted(date: .omitted, time: .shortened)
+        return "GitHub's update-check limit was reached. Try again after \(time)."
+    }
+
     func checkForUpdates(presentAlertIfInteractive: Bool = false) async {
         guard !UITestConfig.isRunningUnitTests else { return }
         guard self.status != .checking else { return }
 
         self.status = .checking
-
-        guard let url = URL(string: "https://api.github.com/repos/\(self.repository)/releases/latest") else {
-            self.status = .error("Could not check for updates.")
-            if presentAlertIfInteractive {
-                self.presentAlert(for: self.status)
-            }
-            return
-        }
-
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.httpMethod = "GET"
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Sangeet-macOS", forHTTPHeaderField: "User-Agent")
-
-        do {
-            let (data, response) = try await self.session.data(for: request)
-            if let httpResponse = response as? HTTPURLResponse {
-                if httpResponse.statusCode == 404 {
-                    self.status = .error("No published releases found yet.")
-                    if presentAlertIfInteractive {
-                        self.presentAlert(for: self.status)
-                    }
-                    return
-                }
-                guard (200...299).contains(httpResponse.statusCode) else {
-                    self.status = .error("Could not check for updates (HTTP \(httpResponse.statusCode)).")
-                    if presentAlertIfInteractive {
-                        self.presentAlert(for: self.status)
-                    }
-                    return
-                }
-            }
-
-            guard let info = Self.parseRelease(data) else {
-                self.status = .error("Could not read the latest release information.")
-                if presentAlertIfInteractive {
-                    self.presentAlert(for: self.status)
-                }
-                return
-            }
-
-            if Self.isVersion(info.version, newerThan: self.currentVersion) {
-                self.status = .updateAvailable(info)
-            } else {
-                self.status = .upToDate(currentVersion: self.currentVersion)
-            }
-        } catch {
-            self.status = .error("Could not check for updates. \(error.localizedDescription)")
-        }
+        self.status = await self.resolveStatus()
 
         if presentAlertIfInteractive {
             self.presentAlert(for: self.status)
         }
+    }
+
+    private func resolveStatus() async -> Status {
+        let apiResult = await self.fetchFromAPI()
+        let info: AppReleaseInfo
+        switch apiResult {
+        case let .success(release):
+            info = release
+        case let .failure(apiError):
+            // The anonymous API allows 60 requests/hour per IP, which a shared
+            // (CGNAT) address exhausts. The web redirect has no such limit.
+            guard let release = await self.fetchFromWebRedirect() else { return .error(apiError.message) }
+            info = release
+        }
+        return Self.isVersion(info.version, newerThan: self.currentVersion)
+            ? .updateAvailable(info)
+            : .upToDate(currentVersion: self.currentVersion)
+    }
+
+    private struct CheckFailure: Error {
+        let message: String
+    }
+
+    private func fetchFromAPI() async -> Result<AppReleaseInfo, CheckFailure> {
+        guard let url = URL(string: "https://api.github.com/repos/\(self.repository)/releases/latest") else {
+            return .failure(CheckFailure(message: "Could not check for updates."))
+        }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("Sangeet-macOS", forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, response) = try await self.session.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse {
+                if httpResponse.statusCode == 404 {
+                    return .failure(CheckFailure(message: "No published releases found yet."))
+                }
+                guard (200...299).contains(httpResponse.statusCode) else {
+                    return .failure(CheckFailure(message: Self.failureMessage(for: httpResponse)))
+                }
+            }
+            guard let info = Self.parseRelease(data) else {
+                return .failure(CheckFailure(message: "Could not read the latest release information."))
+            }
+            return .success(info)
+        } catch {
+            return .failure(CheckFailure(message: "Could not check for updates. \(error.localizedDescription)"))
+        }
+    }
+
+    private func fetchFromWebRedirect() async -> AppReleaseInfo? {
+        guard let url = URL(string: "https://github.com/\(self.repository)/releases/latest") else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "HEAD"
+        request.setValue("Sangeet-macOS", forHTTPHeaderField: "User-Agent")
+        guard let (_, response) = try? await self.session.data(for: request),
+              let httpResponse = response as? HTTPURLResponse,
+              (200...299).contains(httpResponse.statusCode),
+              let finalURL = httpResponse.url
+        else { return nil }
+        return Self.releaseFromTagPageURL(finalURL, repository: self.repository)
+    }
+
+    /// Builds release info from `https://github.com/<repo>/releases/tag/<tag>`, the
+    /// page `/releases/latest` redirects to. The DMG URL follows the release naming.
+    nonisolated static func releaseFromTagPageURL(_ url: URL, repository: String) -> AppReleaseInfo? {
+        let parts = url.pathComponents
+        guard parts.count >= 2, parts[parts.count - 2] == "tag" else { return nil }
+        let tagName = parts[parts.count - 1]
+        let version = strippedVersion(tagName)
+        guard !version.isEmpty, version.first?.isNumber == true else { return nil }
+        return AppReleaseInfo(
+            version: version,
+            tagName: tagName,
+            title: tagName,
+            notes: "",
+            releasePageURL: url,
+            dmgDownloadURL: URL(string: "https://github.com/\(repository)/releases/download/\(tagName)/Sangeet-\(version).dmg")
+        )
     }
 
     func openDownload(for release: AppReleaseInfo) {

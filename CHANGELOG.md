@@ -9,6 +9,21 @@ Versions are stamped from `version.env` (`MARKETING_VERSION` / `BUILD_NUMBER`) a
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-11
+
+### Fixed
+
+- **Command palette (⌘K) keyboard focus** — a resting mouse cursor no longer steals the
+  selection while you use the arrow keys, the list no longer jumps when hovering, and
+  focus stays in the search field (Tab and Ctrl-N/P now move the selection).
+- **Update check rate limit** — when GitHub's anonymous API limit is reached on a shared
+  network, the update check falls back to the releases page instead of failing.
+
+### Changed
+
+- **Redesigned menu-bar Listen panel** with native glass tiles and system controls, and
+  no more overlapping artwork glow on matches. It now sizes to its content.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

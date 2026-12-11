@@ -642,6 +642,28 @@ struct Stage5ExtrasTests {
     }
 
     @Test
+    func updateCheckReadsReleaseFromLatestRedirect() throws {
+        let page = try #require(URL(string: "https://github.com/o/r/releases/tag/v0.5.1"))
+        let info = try #require(UpdateCheckService.releaseFromTagPageURL(page, repository: "o/r"))
+        #expect(info.version == "0.5.1")
+        #expect(info.dmgDownloadURL?.absoluteString == "https://github.com/o/r/releases/download/v0.5.1/Sangeet-0.5.1.dmg")
+        let noRelease = try #require(URL(string: "https://github.com/o/r/releases"))
+        #expect(UpdateCheckService.releaseFromTagPageURL(noRelease, repository: "o/r") == nil)
+    }
+
+    @Test
+    func updateCheckExplainsGitHubRateLimit() throws {
+        let url = try #require(URL(string: "https://api.github.com/repos/o/r/releases/latest"))
+        let limited = try #require(HTTPURLResponse(
+            url: url, statusCode: 403, httpVersion: nil,
+            headerFields: ["x-ratelimit-remaining": "0", "x-ratelimit-reset": "1796967145"]
+        ))
+        #expect(UpdateCheckService.failureMessage(for: limited).hasPrefix("GitHub's update-check limit was reached. Try again after "))
+        let forbidden = try #require(HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: [:]))
+        #expect(UpdateCheckService.failureMessage(for: forbidden) == "Could not check for updates (HTTP 403).")
+    }
+
+    @Test
     func updateCheckParseReleaseParsesLatestReleaseJSON() throws {
         let json = """
         {
