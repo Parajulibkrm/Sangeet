@@ -51,6 +51,7 @@ struct AppServices {
         YouTubePlayerService.shared = self.youtubePlayer
         SongLikeStatusManager.shared.setClient(self.client)
         AppIntentsBridge.shared.configureForLaunch(playerService: self.player, client: self.client, authService: self.auth)
+        ListenTogetherService.shared.configure(playerService: self.player, accountService: self.accounts)
         let accounts = self.accounts
         let auth = self.auth
         NativeMusicPlayer.shared.authBrandIdProvider = { [weak accounts] in accounts?.currentBrandId }
@@ -68,6 +69,7 @@ struct AppServices {
         if !UITestConfig.isRunningUnitTests && !UITestConfig.isUITestMode {
             self.discordRPC.start()
             self.globalHotkeys.start()
+            AudioOutputDeviceManager.shared.start()
             let player = self.player
             let youtubePlayer = self.youtubePlayer
             AudioOutputMonitor.shared.start { [player, youtubePlayer] in
@@ -144,7 +146,7 @@ struct AppServices {
             self.youtubePlayer.watchRequest = YouTubeVideo(videoId: videoId, title: String(localized: "YouTube video"))
         case .playlist, .album, .artist:
             DiagnosticsLogger.app.info("URL scheme only supports song playback")
-        case .identifySong, .voiceSearch, .searchMusic, .searchYouTube:
+        case .identifySong, .voiceSearch, .searchMusic, .searchYouTube, .listenTogether:
             break
         }
     }
@@ -181,5 +183,7 @@ extension View {
             .environment(SongLikeStatusManager.shared)
             .environment(EqualizerService.shared)
             .environment(TrackDownloadManager.shared)
+            .environment(AudioOutputDeviceManager.shared)
+            .environment(ListenTogetherService.shared)
     }
 }

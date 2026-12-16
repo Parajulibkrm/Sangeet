@@ -163,17 +163,16 @@ struct MainWindow: View {
         .animation(.easeInOut(duration: 0.25), value: self.player.showQueue)
         .toolbar(self.isShowingFullScreenPlayer ? .hidden : .automatic, for: .windowToolbar)
         .toolbar {
-            if self.model.supportsCommandBar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(action: self.model.presentCommandBar) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.primary)
-                    }
-                    .keyboardShortcut("k", modifiers: .command)
-                    .help(String(localized: "Open Command Bar (⌘K)"))
-                    .accessibilityIdentifier(AccessibilityID.MainWindow.aiButton)
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    self.model.isQuickPalettePresented.toggle()
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.primary)
                 }
+                .help(String(localized: "Command Palette (⌘K)"))
+                .accessibilityIdentifier(AccessibilityID.MainWindow.aiButton)
             }
         }
     }

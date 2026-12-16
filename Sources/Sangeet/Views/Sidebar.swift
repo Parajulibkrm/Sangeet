@@ -8,6 +8,7 @@ struct Sidebar: View {
     @Environment(PodcastsAvailabilityService.self) private var podcastsAvailability
     @State private var isCreatingPlaylist = false
     @State private var isHoveringPlaylistsHeader = false
+    @State private var listenTogether = ListenTogetherService.shared
 
     var body: some View {
         List {
@@ -19,6 +20,7 @@ struct Sidebar: View {
                 if self.podcastsAvailability.availability != .unavailable {
                     self.rows([.podcasts])
                 }
+                self.listenTogetherRow
             }
             if self.authService.hasPersonalAccount {
                 Section(String(localized: "Collection")) {
@@ -59,6 +61,35 @@ struct Sidebar: View {
         KasetSidebarRow(title: title, systemImage: systemImage, isSelected: self.model.musicRoute == route) {
             self.model.select(route)
         }
+    }
+
+    private var listenTogetherRow: some View {
+        let item = NavigationItem.listenTogether
+        let route = MusicRoute.item(item)
+        return KasetSidebarRow(
+            title: item.displayName,
+            systemImage: self.listenTogether.isActive ? "person.2.wave.2.fill" : item.icon,
+            isSelected: self.model.musicRoute == route
+        ) {
+            self.model.select(route)
+        }
+        .overlay(alignment: .trailing) {
+            if self.listenTogether.isActive {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(self.listenTogether.phase == .connected ? Color.green : Color.orange)
+                        .frame(width: 6, height: 6)
+                    if !self.listenTogether.members.isEmpty {
+                        Text("\(self.listenTogether.members.count)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.trailing, 8)
+                .allowsHitTesting(false)
+            }
+        }
+        .accessibilityIdentifier(item.accessibilityID)
     }
 
     @ViewBuilder

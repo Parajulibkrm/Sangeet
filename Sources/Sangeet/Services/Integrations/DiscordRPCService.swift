@@ -161,7 +161,8 @@ enum DiscordIPCFraming {
         durationSeconds: TimeInterval,
         isPlaying: Bool,
         pid: Int32,
-        prefs: DiscordRPCPrefs
+        prefs: DiscordRPCPrefs,
+        listenTogetherURL: String? = nil
     ) -> Data {
         let trimmedAppName = prefs.appName.trimmingCharacters(in: .whitespacesAndNewlines)
         var activity: [String: Any] = ["type": 2]
@@ -234,11 +235,21 @@ enum DiscordIPCFraming {
             ]
         }
 
+        var buttons: [[String: String]] = []
+        if let listenTogetherURL, !listenTogetherURL.isEmpty {
+            buttons.append([
+                "label": "Listen Together",
+                "url": listenTogetherURL
+            ])
+        }
         if prefs.showListenButton, !videoId.isEmpty {
-            activity["buttons"] = [[
+            buttons.append([
                 "label": "Listen on YouTube Music",
                 "url": "https://music.youtube.com/watch?v=\(videoId)"
-            ]]
+            ])
+        }
+        if !buttons.isEmpty {
+            activity["buttons"] = buttons
         }
 
         return self.wrapActivity(activity, pid: pid)
@@ -478,6 +489,8 @@ final class DiscordRPCService {
                 _ = self.player.state
                 _ = self.player.progress
                 _ = self.player.duration
+                _ = ListenTogetherService.shared.roomCode
+                _ = ListenTogetherService.shared.phase
             }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -503,10 +516,11 @@ final class DiscordRPCService {
             return
         }
         let duration = self.player.duration > 0 ? self.player.duration : (track.duration ?? 0)
+        let listenTogetherURL = ListenTogetherService.shared.isActive ? ListenTogetherService.shared.shareURL : nil
         let signature = [
             track.videoId, track.title, track.artistsDisplay, track.album?.title ?? "",
             track.thumbnailURL?.absoluteString ?? "", String(Int(duration.rounded())),
-            isPlaying ? "playing" : "paused", prefs.signature
+            isPlaying ? "playing" : "paused", prefs.signature, listenTogetherURL ?? ""
         ].joined(separator: "|")
         if signature == self.lastSignature, let reportedAt = self.lastReportedAt, self.lastVideoId == track.videoId {
             if !isPlaying { return }
@@ -523,7 +537,8 @@ final class DiscordRPCService {
             durationSeconds: duration,
             isPlaying: isPlaying,
             pid: self.pid,
-            prefs: prefs
+            prefs: prefs,
+            listenTogetherURL: listenTogetherURL
         )
         self.lastSignature = signature
         self.lastVideoId = track.videoId

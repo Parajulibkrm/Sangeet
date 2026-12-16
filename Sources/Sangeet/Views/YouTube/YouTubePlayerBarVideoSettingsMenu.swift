@@ -38,6 +38,15 @@ struct YouTubePlayerBarVideoSettingsMenu: View {
                 }
             }
 
+            Menu {
+                AudioOutputDeviceMenuContent()
+            } label: {
+                Label(
+                    String(localized: "Audio Output"),
+                    systemImage: AudioOutputDeviceManager.shared.effectiveDevice?.symbolName ?? "speaker.wave.2"
+                )
+            }
+
             if media.audioTracks.count > 1 || !media.qualityLevels.isEmpty {
                 Divider()
             }

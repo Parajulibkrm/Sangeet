@@ -52,6 +52,7 @@ struct PlayerBarTransport: View {
             }
             if self.isVisible(.volume) {
                 PlayerBarVolumeButton()
+                AudioOutputButton()
             }
         }
         .contextMenu {

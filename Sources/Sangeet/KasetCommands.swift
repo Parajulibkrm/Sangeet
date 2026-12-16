@@ -80,6 +80,10 @@ struct KasetCommands: Commands {
         if self.music {
             Button(self.player.isMuted ? "Unmute" : "Mute") { Task { await self.player.toggleMute() } }
         }
+        Divider()
+        Menu(String(localized: "Audio Output")) {
+            AudioOutputDeviceMenuContent()
+        }
     }
 
     @ViewBuilder private var navigation: some View {
@@ -93,6 +97,12 @@ struct KasetCommands: Commands {
             .keyboardShortcut("2", modifiers: .command)
         Button(String(localized: "Library")) { self.model.show(.library, video: .playlists) }
             .keyboardShortcut("3", modifiers: .command)
+        if self.music {
+            Button(String(localized: "Listen Together")) {
+                self.settings.appSource = .music
+                self.model.select(.item(.listenTogether))
+            }
+        }
         if self.settings.appExperience.showsSourceToggle {
             Divider()
             Button(self.settings.appSource == .music ? "Switch to YouTube" : "Switch to Music", action: self.toggleSource)
@@ -101,7 +111,7 @@ struct KasetCommands: Commands {
         Divider()
         Button(String(localized: "Search"), action: self.model.activateSearch)
             .keyboardShortcut("f", modifiers: .command)
-        Button(String(localized: "Quick Command Palette")) {
+        Button(String(localized: "Command Palette")) {
             self.model.isQuickPalettePresented.toggle()
         }
         .keyboardShortcut("k", modifiers: .command)

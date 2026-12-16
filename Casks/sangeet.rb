@@ -1,6 +1,6 @@
 cask "sangeet" do
-  version "0.5.2"
-  sha256 "225d11cccd53df0120444b94cd5c4878e773e0c2e7c376762e96a9595c72b7f3"
+  version "0.6.0"
+  sha256 "42215e889aafff581b3d2d617c9cd055ef3d76481bb8c96831e929eb9a87a206"
 
   url "https://github.com/Parajulibkrm/Sangeet/releases/download/v#{version}/Sangeet-#{version}.dmg"
   name "Sangeet"

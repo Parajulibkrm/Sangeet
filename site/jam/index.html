@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Join Listen Together — Sangeet</title>
+  <meta name="description" content="Join a synced Listen Together music session in Sangeet, ytm-rs, or Morphe Music." />
+  <meta name="theme-color" content="#0a0d14" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080b12;
+      --surface: rgba(255, 255, 255, 0.05);
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f4f7fc;
+      --muted: #98a3b8;
+      --accent: #0a84ff;
+      --accent-hover: #2c96ff;
+      --green: #30d158;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+      background:
+        radial-gradient(640px 420px at 50% 18%, rgba(10, 132, 255, 0.22), transparent 65%),
+        radial-gradient(500px 360px at 80% 85%, rgba(94, 92, 230, 0.14), transparent 70%),
+        var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      padding: 36px 32px 30px;
+      border-radius: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+      text-align: center;
+    }
+    .icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 16px;
+      margin: 0 auto 18px;
+      display: block;
+      box-shadow: 0 10px 28px rgba(10, 132, 255, 0.28);
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #6cb4ff;
+      background: rgba(10, 132, 255, 0.14);
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+    h1 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+    }
+    .subtitle {
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+    .code-box {
+      padding: 16px 20px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      margin-bottom: 22px;
+    }
+    .code-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .code {
+      font-family: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+      font-size: 34px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--text);
+    }
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 13px 18px;
+      border-radius: 999px;
+      font-size: 15px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: background 0.16s ease, transform 0.12s ease;
+    }
+    .btn:active { transform: scale(0.985); }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.07);
+      border-color: rgba(255, 255, 255, 0.1);
+      color: var(--text);
+    }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.12); }
+    .compat {
+      margin-top: 22px;
+      padding-top: 18px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .compat a {
+      color: #7cc0ff;
+      text-decoration: none;
+    }
+    .compat a:hover { text-decoration: underline; }
+    .error {
+      color: #ff6961;
+      font-size: 14px;
+      margin-bottom: 20px;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <img class="icon" src="/icon.png" alt="Sangeet" />
+    <div class="eyebrow"><span class="dot"></span>Listen Together</div>
+    <h1 id="heading">Join Listening Room</h1>
+    <p class="subtitle" id="subtitle">Listen in sync with friends on Sangeet, ytm-rs, or Morphe Music.</p>
+
+    <div class="code-box" id="codeBox">
+      <div class="code-label">Room Code</div>
+      <div class="code" id="roomCode">------</div>
+    </div>
+
+    <p class="error" id="errorMsg" hidden>Missing or invalid room code. Ask the host for a fresh invite link.</p>
+
+    <div class="actions" id="actions">
+      <a class="btn btn-primary" id="openSangeetBtn" href="sangeet://">Open in Sangeet</a>
+      <button class="btn btn-secondary" id="copyCodeBtn" type="button">Copy Room Code</button>
+    </div>
+
+    <div class="compat">
+      Compatible with <a href="https://sangeet.bikram.io">Sangeet</a>,
+      <a id="ytmrsLink" href="https://grapedjuice.github.io/ytm-rs/jam/">ytm-rs</a>, and Morphe Music.<br />
+      Don't have Sangeet yet? <a href="https://sangeet.bikram.io/#download">Download for macOS</a>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+      const params = new URLSearchParams(window.location.search);
+      const raw = (params.get("c") || params.get("code") || "").toUpperCase().replace(/[\s-]/g, "");
+      let code = raw;
+      if (code.length === 8 && code.startsWith("JM")) code = code.slice(2);
+      const valid = code.length === 6 && [...code].every((ch) => ALPHABET.includes(ch));
+
+      const codeEl = document.getElementById("roomCode");
+      const codeBox = document.getElementById("codeBox");
+      const errorEl = document.getElementById("errorMsg");
+      const actionsEl = document.getElementById("actions");
+      const openBtn = document.getElementById("openSangeetBtn");
+      const copyBtn = document.getElementById("copyCodeBtn");
+      const ytmrsLink = document.getElementById("ytmrsLink");
+
+      if (!valid) {
+        codeBox.hidden = true;
+        actionsEl.hidden = true;
+        errorEl.hidden = false;
+        return;
+      }
+
+      const formatted = code.slice(0, 3) + "-" + code.slice(3);
+      const deepLink = "sangeet://jam?c=" + encodeURIComponent(code);
+      codeEl.textContent = formatted;
+      openBtn.href = deepLink;
+      ytmrsLink.href = "https://grapedjuice.github.io/ytm-rs/jam/?c=" + encodeURIComponent(code);
+      document.title = "Join " + formatted + " — Sangeet Listen Together";
+
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(formatted);
+          copyBtn.textContent = "Copied " + formatted;
+          setTimeout(() => { copyBtn.textContent = "Copy Room Code"; }, 1800);
+        } catch {
+          window.prompt("Copy room code:", formatted);
+        }
+      });
+
+      // Attempt opening Sangeet automatically on arrival.
+      setTimeout(() => {
+        window.location.href = deepLink;
+      }, 150);
+    })();
+  </script>
+</body>
+</html>

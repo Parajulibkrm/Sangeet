@@ -10,8 +10,20 @@ struct QueueContextMenuButtons: View {
     }
 
     init(song: Song, playerService: PlayerService) {
-        self.playNext = { playerService.queueEditor.insertNextInQueue([song]) }
-        self.addToQueue = { playerService.appendToQueue([song]) }
+        self.playNext = {
+            if ListenTogetherService.shared.isActive {
+                ListenTogetherService.shared.requestPlayNext(song)
+            } else {
+                playerService.queueEditor.insertNextInQueue([song])
+            }
+        }
+        self.addToQueue = {
+            if ListenTogetherService.shared.isActive {
+                ListenTogetherService.shared.requestAdd(song)
+            } else {
+                playerService.appendToQueue([song])
+            }
+        }
     }
 
     var body: some View {

@@ -54,6 +54,7 @@ struct MusicDetail: View {
             case .library: LibraryView(viewModel: self.pages.library)
             case .history: HistoryView(viewModel: self.pages.history)
             case .downloads: DownloadsView()
+            case .listenTogether: ListenTogetherView()
             }
         }
     }

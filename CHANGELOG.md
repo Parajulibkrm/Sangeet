@@ -9,6 +9,14 @@ Versions are stamped from `version.env` (`MARKETING_VERSION` / `BUILD_NUMBER`) a
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+### Added
+
+- **Audio Output Device Switcher** — switch Sangeet's per-app audio output (Music & YouTube) to any CoreAudio device (MacBook Speakers, AirPods, Bluetooth headphones, USB DACs, HDMI/DisplayPort, virtual devices) with live hot-plug monitoring and automatic fallback to System Default. Accessible from the Music player bar, Mini Player `⋯`, YouTube Video Settings, Settings → Music → Audio, Playback menu, and `⌘K`.
+- **Listen Together ("Jam")** — wire-compatible with `ytm-rs` and Morphe Music rooms (`wss://ytm-rs-jam.grapedjuice.workers.dev`, customizable relay URL). Includes synced host/guest playback, NTP clock sync, `"As Added"` and `"By Listener"` round-robin queue ordering, guest permissions, live sidebar listener badge, Discord Rich Presence invite button, `sangeet.bikram.io/jam/?c=…` invite links, and `sangeet://jam?c=…` deep links.
+- **Unified `⌘K` Command Palette across Music & YouTube** — merges the AI Command Bar with live inline search (YouTube Music songs + YouTube videos playable directly from the palette with artwork thumbnails and `+` queue buttons), contextual AI suggestion chips, universal Music/YouTube transport controls, YouTube page navigation, and Audio Output switching.
+
 ## [0.5.2] - 2026-12-11
 
 ### Fixed

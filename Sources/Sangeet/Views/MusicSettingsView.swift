@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MusicSettingsView: View {
     @State private var settings = SettingsManager.shared
+    @State private var audioOutput = AudioOutputDeviceManager.shared
     @State private var isDiscordSettingsPresented = false
 
     var body: some View {
@@ -20,6 +21,20 @@ struct MusicSettingsView: View {
             }
             self.smartShuffleSection
             Section(String(localized: "Audio")) {
+                Picker(
+                    String(localized: "Audio Output Device"),
+                    selection: Binding(
+                        get: { self.audioOutput.selectedDeviceUID ?? "" },
+                        set: { self.audioOutput.selectDevice(uid: $0.isEmpty ? nil : $0) }
+                    )
+                ) {
+                    let defaultSuffix = self.audioOutput.systemDefaultDevice.map { " (\($0.name))" } ?? ""
+                    Text(String(localized: "System Default") + defaultSuffix).tag("")
+                    ForEach(self.audioOutput.devices) { device in
+                        Text(device.name).tag(device.uid)
+                    }
+                }
+                .help(String(localized: "Route Sangeet music and video playback to a specific audio output device."))
                 Picker(String(localized: "Playback Audio Quality"), selection: self.$settings.playbackAudioQuality) {
                     ForEach(SettingsManager.PlaybackAudioQuality.allCases) { Text($0.displayName).tag($0) }
                 }

@@ -11,6 +11,7 @@ enum URLHandler {
         case voiceSearch
         case searchMusic(query: String)
         case searchYouTube(query: String)
+        case listenTogether(code: String)
     }
 
     static func parse(_ url: URL) -> ParsedContent? {
@@ -18,6 +19,14 @@ enum URLHandler {
         let query = Query(url: url)
         if let scheme = url.scheme?.lowercased(), scheme == "sangeet" || scheme == "songeet" || scheme == "kaset" {
             return self.parseKaset(host: host, query: query)
+        }
+        if (host == "sangeet.bikram.io" || host == "www.sangeet.bikram.io") && url.path.lowercased().hasPrefix("/jam"),
+           let code = query["c"] ?? query["code"]
+        {
+            return .listenTogether(code: code)
+        }
+        if host == "grapedjuice.github.io", url.path.lowercased().contains("/ytm-rs/jam"), let code = query["c"] {
+            return .listenTogether(code: code)
         }
         if host == "music.youtube.com" || host == "www.music.youtube.com" {
             return self.parseYouTubeMusic(path: url.path, query: query)
@@ -48,6 +57,11 @@ enum URLHandler {
         case "voice-search", "voice": return .voiceSearch
         case "search", "search-music": return .searchMusic(query: query["q"] ?? "")
         case "search-youtube", "youtube-search": return .searchYouTube(query: query["q"] ?? "")
+        case "jam", "listen-together":
+            if let code = query["c"] ?? query["code"] {
+                return .listenTogether(code: code)
+            }
+            return nil
         default: return nil
         }
     }

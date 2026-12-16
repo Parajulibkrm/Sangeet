@@ -21,8 +21,14 @@ private enum PaletteAction {
     case toggleAudioOnly
     case togglePictureInPicture
     case eqPreset(EQPreset)
+    case selectAudioOutput(String?)
     case searchMusic(String)
     case searchYouTube(String)
+    case playSong(Song)
+    case playYouTubeVideo(YouTubeVideo)
+    case runAICommand(String)
+    case navigateYouTube(YouTubeNavigationItem)
+    case togglePopOutVideo
 }
 
 private struct PaletteCommand: Identifiable {
@@ -33,10 +39,16 @@ private struct PaletteCommand: Identifiable {
     let section: String
     let keywords: String
     let action: PaletteAction
+    /// Inline Music search result backing this row, when any. Drives the
+    /// artwork thumbnail and the trailing add-to-queue button.
+    var song: Song? = nil
+    /// Inline YouTube search result backing this row, when any. Drives the
+    /// 16:9 artwork thumbnail.
+    var video: YouTubeVideo? = nil
 
     var keepsPresented: Bool {
         switch self.action {
-        case .saveToPlaylistExpand, .addToPlaylist:
+        case .saveToPlaylistExpand, .addToPlaylist, .runAICommand:
             true
         default:
             false
@@ -51,6 +63,7 @@ struct QuickCommandPaletteView: View {
 
     @State private var settings = SettingsManager.shared
     @State private var equalizer = EqualizerService.shared
+    @State private var audioOutput = AudioOutputDeviceManager.shared
     @State private var query = ""
     @State private var selectedIndex = 0
     @State private var isShowingPlaylists = false
@@ -58,6 +71,11 @@ struct QuickCommandPaletteView: View {
     @State private var isLoadingPlaylists = false
     @State private var feedbackMessage: String?
     @State private var feedbackIsError = false
+    @State private var inlineSongs: [Song] = []
+    @State private var inlineVideos: [YouTubeVideo] = []
+    @State private var isSearchingInline = false
+    @State private var isRunningAICommand = false
+    @State private var aiCommandTask: Task<Void, Never>?
     /// Screen-space pointer location captured at the last keyboard interaction.
     /// While the pointer hasn't physically moved from here, hover events (which
     /// also fire when rows scroll or re-render under a resting cursor) must not
@@ -88,14 +106,20 @@ struct QuickCommandPaletteView: View {
             VStack(spacing: 0) {
                 self.searchRow
                 Divider().opacity(0.4)
+                if self.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   self.settings.appExperience.includesMusic
+                {
+                    self.aiChipsRow
+                    Divider().opacity(0.4)
+                }
                 if let feedbackMessage {
                     self.feedbackRow(feedbackMessage)
                     Divider().opacity(0.4)
                 }
                 self.commandList
             }
-            .frame(width: 540)
-            .frame(maxHeight: 420)
+            .frame(width: 580)
+            .frame(maxHeight: 480)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -114,6 +138,12 @@ struct QuickCommandPaletteView: View {
             await Task.yield()
             self.isSearchFocused = true
         }
+        .task(id: self.query) {
+            await self.searchInline()
+        }
+        .onDisappear {
+            self.aiCommandTask?.cancel()
+        }
         .onChange(of: self.isSearchFocused) { _, focused in
             // Keep typing and arrow keys inside the palette; clicks on rows or
             // the panel background must not hand focus to the window behind it.
@@ -121,10 +151,15 @@ struct QuickCommandPaletteView: View {
                 Task { @MainActor in self.isSearchFocused = true }
             }
         }
-        .onChange(of: self.query) { _, _ in
+        .onChange(of: self.query) { _, newQuery in
             self.anchorPointerForKeyboard()
             self.selectedIndex = 0
             self.keyboardScrollRequest &+= 1
+            if newQuery.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 {
+                self.inlineSongs = []
+                self.inlineVideos = []
+                self.isSearchingInline = false
+            }
         }
     }
 
@@ -153,6 +188,11 @@ struct QuickCommandPaletteView: View {
                     return .handled
                 }
 
+            if self.isRunningAICommand || self.isSearchingInline {
+                ProgressView()
+                    .controlSize(.small)
+            }
+
             if !self.query.isEmpty {
                 Button {
                     self.query = ""
@@ -169,16 +209,66 @@ struct QuickCommandPaletteView: View {
     }
 
     private func feedbackRow(_ message: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: self.feedbackIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(self.feedbackIsError ? .orange : .green)
             Text(message)
                 .font(.system(size: 13))
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
+    }
+
+    // MARK: - AI chips
+
+    private var aiChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(self.aiSuggestions, id: \.self) { suggestion in
+                    Button {
+                        self.runNaturalLanguageCommand(suggestion)
+                    } label: {
+                        Text(suggestion)
+                            .font(.caption)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.quaternary)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(self.isRunningAICommand)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+    }
+
+    /// Contextual suggestions mirroring `CommandBarView`'s suggestions.
+    private var aiSuggestions: [String] {
+        if let track = self.player.currentTrack {
+            let artist = track.artists.first?.name ?? ""
+            return [
+                self.player.isPlaying ? "Pause" : "Resume",
+                artist.isEmpty ? "Play more like this" : "Play more by \(artist)",
+                "I like this",
+                "Add jazz to queue",
+                "Skip this song",
+                "What's in my queue?",
+            ]
+        }
+        if !self.player.queue.isEmpty {
+            return [
+                "Play", "Shuffle my queue", "Clear queue",
+                "Add more songs", "Play something different", "Start over",
+            ]
+        }
+        return [
+            "Play something chill", "Play top hits", "Shuffle my library",
+            "Play upbeat music", "Workout playlist", "Something to focus",
+        ]
     }
 
     // MARK: - Command list
@@ -250,10 +340,32 @@ struct QuickCommandPaletteView: View {
             self.execute(command)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: command.icon)
-                    .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                    .frame(width: 20)
+                if let song = command.song {
+                    SongThumbnailView(song: song, size: 30, cornerRadius: 5)
+                } else if let video = command.video {
+                    CachedAsyncImage(
+                        url: video.thumbnailURL,
+                        targetSize: CGSize(width: 88, height: 52)
+                    ) { image in
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    } placeholder: {
+                        Rectangle()
+                            .fill(.quaternary)
+                            .overlay {
+                                Image(systemName: "play.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                    }
+                    .frame(width: 44, height: 26)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                } else {
+                    Image(systemName: command.icon)
+                        .font(.system(size: 13))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        .frame(width: 20)
+                }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(command.title)
@@ -269,7 +381,7 @@ struct QuickCommandPaletteView: View {
 
                 Spacer()
 
-                if isSelected {
+                if isSelected, command.song == nil {
                     Image(systemName: "arrow.turn.down.left")
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
@@ -284,6 +396,22 @@ struct QuickCommandPaletteView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if let song = command.song {
+                Button {
+                    self.addInlineSongToQueue(song)
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add to queue")
+                .padding(.trailing, 2)
+            }
+        }
         .id(command.id)
         .onContinuousHover { phase in
             guard case .active = phase, self.pointerMovedSinceKeyboard(),
@@ -331,6 +459,7 @@ struct QuickCommandPaletteView: View {
         commands.append(self.navigationCommand(.library))
         commands.append(self.navigationCommand(.likedMusic))
         commands.append(self.navigationCommand(.downloads, title: "Offline Downloads"))
+        commands.append(self.navigationCommand(.listenTogether, title: "Listen Together"))
         commands.append(self.navigationCommand(.history))
         commands.append(self.navigationCommand(.podcasts))
         commands.append(PaletteCommand(
@@ -343,32 +472,55 @@ struct QuickCommandPaletteView: View {
             action: .switchSource(self.isYouTubeMode ? .music : .video)
         ))
 
-        // Playback
+        // YouTube Navigation
+        if self.settings.appExperience.includesVideo {
+            commands.append(self.youTubeNavigationCommand(.home, title: "YouTube Home"))
+            commands.append(self.youTubeNavigationCommand(.explore, title: "YouTube Explore"))
+            commands.append(self.youTubeNavigationCommand(.shorts, title: "YouTube Shorts"))
+            commands.append(self.youTubeNavigationCommand(.search, title: "YouTube Search"))
+            if self.auth.hasPersonalAccount {
+                commands.append(self.youTubeNavigationCommand(.subscriptions, title: "Subscriptions"))
+                commands.append(self.youTubeNavigationCommand(.likedVideos, title: "Liked Videos"))
+                commands.append(self.youTubeNavigationCommand(.watchLater, title: "Watch Later"))
+                commands.append(self.youTubeNavigationCommand(.playlists, title: "YouTube Playlists"))
+                commands.append(self.youTubeNavigationCommand(.history, title: "YouTube History"))
+            }
+        }
+
+        // Playback — routed through `AppServices` so these control whichever
+        // player (Music or YouTube) is currently active.
+        let routesToVideo = self.model.services.routesToVideo
+        let playbackSubtitle = routesToVideo
+            ? self.model.services.youtubePlayer.currentVideo?.title
+            : self.player.currentTrack?.title
+        let isAnyPlaying = routesToVideo
+            ? self.model.services.youtubePlayer.isPlaying
+            : self.player.isPlaying
         commands.append(PaletteCommand(
             id: "play-pause",
             title: "Play/Pause",
-            subtitle: self.player.currentTrack?.title,
-            icon: self.player.isPlaying ? "pause.fill" : "play.fill",
+            subtitle: playbackSubtitle,
+            icon: isAnyPlaying ? "pause.fill" : "play.fill",
             section: "Playback",
-            keywords: "play pause toggle resume",
+            keywords: "play pause toggle resume youtube video",
             action: .playPause
         ))
         commands.append(PaletteCommand(
             id: "next-track",
             title: "Next Track",
-            subtitle: nil,
+            subtitle: playbackSubtitle,
             icon: "forward.fill",
             section: "Playback",
-            keywords: "next skip forward track",
+            keywords: "next skip forward track youtube video",
             action: .nextTrack
         ))
         commands.append(PaletteCommand(
             id: "previous-track",
             title: "Previous Track",
-            subtitle: nil,
+            subtitle: playbackSubtitle,
             icon: "backward.fill",
             section: "Playback",
-            keywords: "previous back restart track",
+            keywords: "previous back restart track youtube video",
             action: .previousTrack
         ))
         commands.append(PaletteCommand(
@@ -483,7 +635,7 @@ struct QuickCommandPaletteView: View {
         }
 
         // YouTube Video
-        if self.isYouTubeMode {
+        if self.isYouTubeMode || self.model.services.youtubePlayer.currentVideo != nil {
             commands.append(PaletteCommand(
                 id: "youtube-audio-only",
                 title: "Toggle Audio-Only Mode",
@@ -499,8 +651,44 @@ struct QuickCommandPaletteView: View {
                 subtitle: nil,
                 icon: "rectangle.on.rectangle.angled",
                 section: "YouTube Video",
-                keywords: "youtube picture in picture pip pop out floating video",
+                keywords: "youtube picture in picture pip floating video",
                 action: .togglePictureInPicture
+            ))
+            let isFloating = self.model.services.youtubePlayer.surfaceLocation == .floating
+            commands.append(PaletteCommand(
+                id: "youtube-pop-out",
+                title: isFloating ? "Pop In Video Window" : "Pop Out Video Window",
+                subtitle: self.model.services.youtubePlayer.currentVideo?.title,
+                icon: isFloating ? "pip.exit" : "pip.enter",
+                section: "YouTube Video",
+                keywords: "youtube pop out pop in floating window video detach",
+                action: .togglePopOutVideo
+            ))
+        }
+
+        // Audio Output Devices
+        let defaultName = self.audioOutput.systemDefaultDevice?.name
+        commands.append(PaletteCommand(
+            id: "audio-output.system-default",
+            title: "Audio Output: System Default",
+            subtitle: self.audioOutput.selectedDeviceUID == nil
+                ? (defaultName.map { "Active · \($0)" } ?? "Active")
+                : defaultName,
+            icon: "speaker.wave.2",
+            section: "Audio Output",
+            keywords: "audio output device speaker headphones switch default",
+            action: .selectAudioOutput(nil)
+        ))
+        for device in self.audioOutput.devices {
+            let isSelected = self.audioOutput.selectedDeviceUID == device.uid
+            commands.append(PaletteCommand(
+                id: "audio-output.\(device.uid)",
+                title: "Audio Output: \(device.name)",
+                subtitle: isSelected ? "Active" : device.transportLabel,
+                icon: device.symbolName,
+                section: "Audio Output",
+                keywords: "audio output device speaker headphones switch \(device.name) \(device.transportLabel ?? "")",
+                action: .selectAudioOutput(device.uid)
             ))
         }
 
@@ -548,40 +736,127 @@ struct QuickCommandPaletteView: View {
         )
     }
 
+    private func youTubeNavigationCommand(_ item: YouTubeNavigationItem, title: String) -> PaletteCommand {
+        PaletteCommand(
+            id: "yt-nav.\(item.rawValue)",
+            title: title,
+            subtitle: nil,
+            icon: item.icon,
+            section: "YouTube Navigation",
+            keywords: "\(item.rawValue) \(item.displayName) youtube page go to navigate",
+            action: .navigateYouTube(item)
+        )
+    }
+
+    private func musicResultCommand(_ song: Song) -> PaletteCommand {
+        let parts = [song.artistsDisplay, song.duration != nil ? song.durationDisplay : nil]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let subtitle: String? = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return PaletteCommand(
+            id: "inline-song-\(song.videoId)",
+            title: song.title,
+            subtitle: subtitle,
+            icon: "music.note",
+            section: "Music Results",
+            keywords: "\(song.title) \(song.artistsDisplay) song music",
+            action: .playSong(song),
+            song: song
+        )
+    }
+
+    private func youTubeResultCommand(_ video: YouTubeVideo) -> PaletteCommand {
+        let parts = [video.channelName, video.lengthText]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return PaletteCommand(
+            id: "inline-video-\(video.videoId)",
+            title: video.title,
+            subtitle: parts.isEmpty ? nil : parts.joined(separator: " · "),
+            icon: "play.rectangle.fill",
+            section: "YouTube Results",
+            keywords: "\(video.title) \(video.channelName ?? "") youtube video",
+            action: .playYouTubeVideo(video),
+            video: video
+        )
+    }
+
     private var filteredCommands: [PaletteCommand] {
         let trimmed = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        var commands = self.allCommands.filter { command in
+        let regular = self.allCommands.filter { command in
             trimmed.isEmpty
                 || self.matches(trimmed, in: command)
                 || (self.isShowingPlaylists && command.section == "Playlists")
         }
 
-        if !trimmed.isEmpty {
-            commands.append(PaletteCommand(
-                id: "search-music-fallback",
-                title: "Search Music for \"\(trimmed)\"",
-                subtitle: nil,
-                icon: "magnifyingglass",
-                section: "Search",
-                keywords: "search music youtube music find",
-                action: .searchMusic(trimmed)
-            ))
-            commands.append(PaletteCommand(
-                id: "search-youtube-fallback",
-                title: "Search YouTube for \"\(trimmed)\"",
-                subtitle: nil,
-                icon: "play.rectangle",
-                section: "Search",
-                keywords: "search youtube video find",
-                action: .searchYouTube(trimmed)
+        guard !trimmed.isEmpty else {
+            // Group by section in first-appearance order so the flat index used
+            // for keyboard navigation matches the on-screen order.
+            return self.sections(in: regular).flatMap { section in
+                regular.filter { $0.section == section }
+            }
+        }
+
+        var ordered: [PaletteCommand] = []
+
+        // Live inline results first, active mode ahead of the other mode.
+        if trimmed.count >= 2 {
+            let musicResults = self.inlineSongs.map { self.musicResultCommand($0) }
+            let youTubeResults = self.inlineVideos.map { self.youTubeResultCommand($0) }
+            if self.isYouTubeMode {
+                ordered += youTubeResults
+                ordered += musicResults
+            } else {
+                ordered += musicResults
+                ordered += youTubeResults
+            }
+        }
+
+        // Matched commands, grouped by section in first-appearance order.
+        ordered += self.sections(in: regular).flatMap { section in
+            regular.filter { $0.section == section }
+        }
+
+        // Natural-language assistant row.
+        if trimmed.count >= 2, self.settings.appExperience.includesMusic {
+            let subtitle: String
+            if #available(macOS 26.0, *), self.model.supportsCommandBar {
+                subtitle = "Run natural-language music command with Apple Intelligence"
+            } else {
+                subtitle = "Run smart music command"
+            }
+            ordered.append(PaletteCommand(
+                id: "assistant-ask",
+                title: "Ask Sangeet: \"\(trimmed)\"",
+                subtitle: subtitle,
+                icon: "sparkles",
+                section: "Assistant",
+                keywords: "ask ai assistant \(trimmed)",
+                action: .runAICommand(trimmed)
             ))
         }
 
-        // Group by section in first-appearance order so the flat index used for
-        // keyboard navigation matches the on-screen order.
-        return self.sections(in: commands).flatMap { section in
-            commands.filter { $0.section == section }
-        }
+        // Full-page search fallbacks last.
+        ordered.append(PaletteCommand(
+            id: "search-music-fallback",
+            title: "Search Music for \"\(trimmed)\"",
+            subtitle: nil,
+            icon: "magnifyingglass",
+            section: "Search",
+            keywords: "search music youtube music find",
+            action: .searchMusic(trimmed)
+        ))
+        ordered.append(PaletteCommand(
+            id: "search-youtube-fallback",
+            title: "Search YouTube for \"\(trimmed)\"",
+            subtitle: nil,
+            icon: "play.rectangle",
+            section: "Search",
+            keywords: "search youtube video find",
+            action: .searchYouTube(trimmed)
+        ))
+
+        return ordered
     }
 
     private func matches(_ query: String, in command: PaletteCommand) -> Bool {
@@ -639,16 +914,13 @@ struct QuickCommandPaletteView: View {
             self.settings.appSource = source
 
         case .playPause:
-            let player = self.player
-            Task { await player.playPause() }
+            self.model.services.playPause()
 
         case .nextTrack:
-            let player = self.player
-            Task { await player.next() }
+            self.model.services.skip(forward: true)
 
         case .previousTrack:
-            let player = self.player
-            Task { await player.previous() }
+            self.model.services.skip(forward: false)
 
         case .toggleShuffle:
             self.player.toggleShuffle()
@@ -696,11 +968,203 @@ struct QuickCommandPaletteView: View {
             EqualizerService.shared.apply(preset: preset)
             EqualizerService.shared.setEnabled(true)
 
+        case let .selectAudioOutput(uid):
+            AudioOutputDeviceManager.shared.selectDevice(uid: uid)
+
         case let .searchMusic(query):
             self.model.openMusicSearch(query: query)
 
         case let .searchYouTube(query):
             self.model.openYouTubeSearch(query: query)
+
+        case let .playSong(song):
+            self.settings.appSource = .music
+            let player = self.player
+            let intent = player.beginMusicPlaybackIntent()
+            Task { await player.playWithRadio(song: song, intent: intent) }
+
+        case let .playYouTubeVideo(video):
+            self.settings.appSource = .video
+            self.model.services.youtubePlayer.watchRequest = video
+
+        case let .runAICommand(command):
+            self.runNaturalLanguageCommand(command)
+
+        case let .navigateYouTube(route):
+            self.settings.appSource = .video
+            self.model.videoRoute = route
+
+        case .togglePopOutVideo:
+            let youtubePlayer = self.model.services.youtubePlayer
+            if youtubePlayer.surfaceLocation == .floating {
+                youtubePlayer.requestPopIn()
+            } else {
+                youtubePlayer.popOutToWindow()
+            }
+        }
+    }
+
+    // MARK: - Inline search
+
+    private func addInlineSongToQueue(_ song: Song) {
+        if ListenTogetherService.shared.isActive {
+            ListenTogetherService.shared.requestAdd(song)
+        } else {
+            self.player.appendToQueue([song])
+        }
+        self.feedbackIsError = false
+        self.feedbackMessage = "Added to queue!"
+    }
+
+    private func searchInline() async {
+        let trimmed = self.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else {
+            self.inlineSongs = []
+            self.inlineVideos = []
+            self.isSearchingInline = false
+            return
+        }
+
+        try? await Task.sleep(for: .milliseconds(280))
+        guard !Task.isCancelled else { return }
+
+        self.isSearchingInline = true
+        let includeMusic = self.settings.appExperience.includesMusic
+        let includeVideo = self.settings.appExperience.includesVideo
+        let client = self.model.services.client
+        let youtubeClient = self.model.services.youtubeClient
+
+        async let fetchedSongs: [Song] = {
+            guard includeMusic else { return [] }
+            let response = try? await client.search(trimmed, filter: .songs)
+            return Array((response?.songs ?? []).prefix(5))
+        }()
+        async let fetchedVideos: [YouTubeVideo] = {
+            guard includeVideo else { return [] }
+            let response = try? await youtubeClient.search(query: trimmed, filter: .videos)
+            return Array((response?.videos ?? []).prefix(4))
+        }()
+        let songs = await fetchedSongs
+        let videos = await fetchedVideos
+
+        guard !Task.isCancelled else { return }
+        // `task(id:)` already cancels stale runs; this guards a query that
+        // changed to an equivalent trimmed value without cancelling us.
+        guard self.query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
+
+        self.inlineSongs = songs
+        self.inlineVideos = videos
+        self.isSearchingInline = false
+    }
+
+    // MARK: - Natural-language assistant
+
+    private func runNaturalLanguageCommand(_ command: String) {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !self.isRunningAICommand else { return }
+        self.isRunningAICommand = true
+        self.feedbackIsError = false
+        self.feedbackMessage = nil
+
+        let client = self.model.services.client
+        let playerService = self.player
+        self.aiCommandTask = Task { @MainActor in
+            defer {
+                self.isRunningAICommand = false
+                self.aiCommandTask = nil
+            }
+            let executor = CommandExecutor(client: client, playerService: playerService)
+            let reservation = playerService.reserveMusicPlaybackIntent()
+            let intent: MusicIntent
+            if let local = CommandIntentParser.localIntent(for: trimmed) {
+                intent = local
+            } else if #available(macOS 26.0, *) {
+                do {
+                    let parsed = try await FoundationModelsService.shared.resolveCommand(trimmed)
+                    intent = parsed.intent(for: trimmed)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    let aiError = AIError(error)
+                    if aiError.isFallbackEligible {
+                        intent = CommandIntentParser.fallbackIntent(for: trimmed)
+                    } else if let message = aiError.userMessage {
+                        self.feedbackIsError = true
+                        self.feedbackMessage = message
+                        return
+                    } else {
+                        intent = CommandIntentParser.fallbackIntent(for: trimmed)
+                    }
+                }
+            } else {
+                intent = CommandIntentParser.fallbackIntent(for: trimmed)
+            }
+            guard !Task.isCancelled else { return }
+
+            if intent == .inspectQueue {
+                await self.describeQueueForPalette(executor: executor)
+                return
+            }
+            let outcome = await executor.execute(intent, reservation: reservation)
+            await self.applyAIOutcome(outcome)
+        }
+    }
+
+    private func describeQueueForPalette(executor: CommandExecutor) async {
+        let playerService = self.player
+        guard !playerService.queue.isEmpty else {
+            await self.applyAIOutcome(.info(executor.queueSummary()))
+            return
+        }
+        if #available(macOS 26.0, *) {
+            do {
+                let summary = try await FoundationModelsService.shared.describeQueue(
+                    playerService.queue,
+                    currentIndex: playerService.activePlaybackQueueIndex,
+                    isPlaying: playerService.isPlaying
+                ) { partial in
+                    guard !Task.isCancelled else { return }
+                    self.feedbackIsError = false
+                    self.feedbackMessage = partial
+                }
+                await self.applyAIOutcome(.info(summary))
+            } catch {
+                guard !Task.isCancelled else { return }
+                let lead = switch AIError(error) {
+                case .cancelled: ""
+                case .notAvailable: "Apple Intelligence wasn't available for a fuller queue analysis, so here's a quick summary:"
+                case .timedOut, .sessionBusy: "Queue analysis took too long, so here's a quick summary:"
+                default: "I couldn't finish the queue analysis cleanly, so here's a quick summary:"
+                }
+                if lead.isEmpty {
+                    await self.applyAIOutcome(.info(executor.queueSummary()))
+                } else {
+                    await self.applyAIOutcome(.info("\(lead) \(executor.queueSummary())"))
+                }
+            }
+        } else {
+            await self.applyAIOutcome(.info(executor.queueSummary()))
+        }
+    }
+
+    private func applyAIOutcome(_ outcome: CommandExecutor.Outcome) async {
+        switch outcome {
+        case let .done(text):
+            self.feedbackIsError = false
+            self.feedbackMessage = text
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self.onDismiss()
+        case let .info(text):
+            self.feedbackIsError = false
+            self.feedbackMessage = text
+        case let .failed(text):
+            self.feedbackIsError = true
+            self.feedbackMessage = text
+        case let .openSearch(query):
+            self.model.openMusicSearch(query: query)
+            self.onDismiss()
+        case .ignored:
+            break
         }
     }
 

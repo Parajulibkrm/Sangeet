@@ -165,6 +165,14 @@ struct KasetApp: App {
             self.model.openYouTubeSearch(query: query)
             return
         }
+        if case let .listenTogether(code) = content {
+            guard self.settings.appExperience.allows(content) else { return }
+            self.settings.appSource = .music
+            ListenTogetherService.shared.openRoomLink(code: code)
+            self.model.select(.item(.listenTogether))
+            self.showMainWindow()
+            return
+        }
         guard self.settings.appExperience.allows(content) else { return }
         self.showMainWindow()
         self.services.play(content)

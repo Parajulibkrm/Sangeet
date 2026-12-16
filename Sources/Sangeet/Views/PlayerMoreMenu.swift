@@ -55,6 +55,14 @@ struct PlayerMoreMenu: View {
                     }
                 }
             }
+            Menu {
+                AudioOutputDeviceMenuContent()
+            } label: {
+                Label(
+                    String(localized: "Audio Output"),
+                    systemImage: AudioOutputDeviceManager.shared.effectiveDevice?.symbolName ?? "speaker.wave.2"
+                )
+            }
         } label: {
             PlayerControlLabel(symbol: "ellipsis", size: 12)
         }
